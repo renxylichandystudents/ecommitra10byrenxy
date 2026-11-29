@@ -5,6 +5,7 @@ Diperbarui: 29 November 2026 (Upload data: pilih file tidak menyalin isi, simpan
 - Kotak unggah hanya membaca ukuran file. Isi Excel/CSV baru dibaca saat Simpan, jadi memilih file tidak lagi menyalin puluhan MB ke memori.
 - Simpan transaksi tidak lagi mengubah seluruh tabel jadi teks untuk sidik baris bila kunci pesanan+SKU ada. Arsip sumber yang kolom uangnya campuran angka dan teks (mis. `4.900`) ditulis parquet, bukan pickle ~40 MB.
 - Halaman Upload data tidak memulai hash seluruh file bulan. Rumus prediksi dan safety stock tidak diubah.
+- Tema Streamlit memuat satu font per URL. URL lama memuat Fraunces dan Manrope sekaligus, sehingga setiap klik melempar galat font dan halaman terasa macet, termasuk saat unggah.
 
 Diperbarui: 29 November 2026 (Upload data tidak lagi diam / nunggu kerja berat).
 
