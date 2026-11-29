@@ -116,14 +116,7 @@ from src.core.consolidation import consolidation_summary
 from src.core.decision_table import PERIOD_LABELS, build_decision_table, lama_kosong_text, period_actuals, period_groups, whole_units
 from src.core.dc_stock import dc_take_label
 from src.core.insight_live import attach_outstanding
-from src.core.enrich import StoreFrames, enrich_catalog, load_store_frames, zero_since_map
 from src.core.performance import clean_performance, perf_number
-from src.core.pipeline import (
-    apply_ensemble,
-    apply_recent_price,
-    outcome_with_weights,
-    run_demand_models,
-)
 from src.core.service_level import recommended_service_level, safety_impact
 from src.ui.analysis_dialog import analysis_markup, store_performance
 from src.core.labels import LABEL_ICONS
@@ -140,16 +133,8 @@ from src.core.upload_guard import (
 from src.core.metrics import EMPTY_ORDER_METRICS, ads_metrics, period_bounds
 from src.core.periods import format_period_label, month_year, prediction_window, same_target, window_days
 from src.ui.confirm import confirm_action
-from src.ui.decision_view import (
-    SS_DEFINITION_TOP,
-    decision_table_guide,
-    label_legend,
-    past_predictions,
-    safety_stock_box,
-    show_decision_table,
-    sku_charts,
-    top50_matrix,
-)
+# enrich (sklearn), pipeline, dan decision_view dimuat saat hasil analisa / Setting,
+# bukan saat login atau Upload data.
 from src.ui.targets_view import achievement_line, monthly_targets, show_target_uploader
 from src.core.schemas import SOURCE_SPECS, canonicalize_frame, find_columns, source_menu, validation_report
 from src.utils.format import angka as fmt_angka
@@ -165,7 +150,7 @@ from auth.permissions import SHEET_PERMISSIONS, allowed_sheets, can, role_label
 from auth.ui import PAGE_KEY as AUTH_PAGE_KEY, audit, get_engine, get_features, login_gate, require, require_role, show_auth_page, account_menu
 from auth.ui import logout as auth_logout
 from src.ui.routing import slug as route_slug
-from src.ui.routing import FEATURE_ID, PAGE_HOME, PAGE_INPUT, PAGE_PASSWORD, PAGE_RESULT, PAGE_SETTING, PAGE_USERS, apply_route, route_from_state, sync_route
+from src.ui.routing import FEATURE_ID, PAGE_HOME, PAGE_INPUT, PAGE_PASSWORD, PAGE_RESULT, PAGE_SETTING, PAGE_USERS, apply_route, route_from_state, skips_result_autoload, sync_route
 from src.core.promo import drop_excluded
 from src.core.periods import last_full_month
 from src.core.warehouse import lead_time_stats
@@ -198,6 +183,69 @@ from src.ingest import (
 )
 from src.ranking import combine_forecasts, rank_for_period, rank_from_orders
 from src.stock import recommend_stock
+
+_ENRICH_READY = False
+_FORECAST_READY = False
+_DECISION_READY = False
+
+
+def _bind_enrich() -> None:
+    """Impor katalog+sklearn hanya saat stok/iklan benar-benar digabung, bukan di login/unggah."""
+    global _ENRICH_READY, StoreFrames, enrich_catalog, load_store_frames, zero_since_map
+    if _ENRICH_READY:
+        return
+    from src.core.enrich import StoreFrames as _StoreFrames
+    from src.core.enrich import enrich_catalog as _enrich_catalog
+    from src.core.enrich import load_store_frames as _load_store_frames
+    from src.core.enrich import zero_since_map as _zero_since_map
+
+    StoreFrames = _StoreFrames
+    enrich_catalog = _enrich_catalog
+    load_store_frames = _load_store_frames
+    zero_since_map = _zero_since_map
+    _ENRICH_READY = True
+
+
+def _bind_forecast() -> None:
+    global _FORECAST_READY, apply_ensemble, apply_recent_price, outcome_with_weights, run_demand_models
+    if _FORECAST_READY:
+        return
+    from src.core.pipeline import apply_ensemble as _apply_ensemble
+    from src.core.pipeline import apply_recent_price as _apply_recent_price
+    from src.core.pipeline import outcome_with_weights as _outcome_with_weights
+    from src.core.pipeline import run_demand_models as _run_demand_models
+
+    apply_ensemble = _apply_ensemble
+    apply_recent_price = _apply_recent_price
+    outcome_with_weights = _outcome_with_weights
+    run_demand_models = _run_demand_models
+    _FORECAST_READY = True
+
+
+def _bind_decision_ui() -> None:
+    global _DECISION_READY, SS_DEFINITION_TOP, decision_table_guide, label_legend, past_predictions
+    global safety_stock_box, show_decision_table, sku_charts, top50_matrix
+    if _DECISION_READY:
+        return
+    from src.ui.decision_view import SS_DEFINITION_TOP as _SS_DEFINITION_TOP
+    from src.ui.decision_view import decision_table_guide as _decision_table_guide
+    from src.ui.decision_view import label_legend as _label_legend
+    from src.ui.decision_view import past_predictions as _past_predictions
+    from src.ui.decision_view import safety_stock_box as _safety_stock_box
+    from src.ui.decision_view import show_decision_table as _show_decision_table
+    from src.ui.decision_view import sku_charts as _sku_charts
+    from src.ui.decision_view import top50_matrix as _top50_matrix
+
+    SS_DEFINITION_TOP = _SS_DEFINITION_TOP
+    decision_table_guide = _decision_table_guide
+    label_legend = _label_legend
+    past_predictions = _past_predictions
+    safety_stock_box = _safety_stock_box
+    show_decision_table = _show_decision_table
+    sku_charts = _sku_charts
+    top50_matrix = _top50_matrix
+    _DECISION_READY = True
+
 
 st.set_page_config(
     page_title="Mitra10 × Shopee",
@@ -270,30 +318,68 @@ def _refresh_mirror(vault: FileVault) -> None:
         vault.refreshing = False
 
 
-def sync_file_vault() -> int:
-    """Salin file data/hasil yang baru berubah ke database. Gagal sinkron tidak menghentikan halaman.
+def _vault_push_worker(vault: FileVault) -> None:
+    """Push di luar skrip Streamlit supaya klik unggah tidak menunggu Postgres."""
+    try:
+        while True:
+            vault.push_again = False
+            try:
+                vault.push()
+            except Exception as exc:  # noqa: BLE001
+                vault.last_error = str(exc)
+                break
+            if not getattr(vault, "push_again", False):
+                break
+    finally:
+        vault.pushing = False
 
-    Hasil: jumlah file yang berubah di brankas (0 bila mirror / tidak aktif / gagal).
+
+def _vault_summary_worker(vault: FileVault) -> None:
+    try:
+        vault.summary_cache = (time.time(), vault.summary(), database_size_mb(vault.engine))
+    except Exception as exc:  # noqa: BLE001
+        vault.last_error = str(exc)
+    finally:
+        vault.summarizing = False
+
+
+def _note_vault_warnings(vault: FileVault) -> None:
+    error = getattr(vault, "last_error", None)
+    if error:
+        st.session_state["_vault-error"] = str(error)
+        return
+    skipped = list(getattr(vault, "last_skipped_large", []) or [])
+    if skipped:
+        st.session_state["_vault-error"] = (
+            "Sebagian file terlalu besar untuk brankas permanen (>200 MB/file): "
+            + ", ".join(skipped[:5])
+            + (f" (+{len(skipped) - 5} lagi)" if len(skipped) > 5 else "")
+            + ". Data tetap di disk server sementara; pecah file agar aman dari restart Cloud."
+        )
+
+
+def sync_file_vault() -> int:
+    """Jadwalkan salinan ke database. Pulihkan disk sekali (ada spinner); push tidak menahan halaman.
+
+    Hasil: 0. Jumlah file yang berubah tidak ditunggu — brankas jalan di thread lain.
     """
     try:
         vault = file_vault()
-        if vault is not None and CLOUD_MIRROR:
+        if vault is None:
+            return 0
+        if CLOUD_MIRROR:
             # Salinan baca-saja: cek pembaruan dari Cloud di latar belakang, jadi klik pengguna tidak ikut menunggu.
             if time.time() - getattr(vault, "refreshed_at", 0.0) > 300 and not getattr(vault, "refreshing", False):
                 vault.refreshing = True
                 threading.Thread(target=_refresh_mirror, args=(vault,), daemon=True).start()
             return 0
-        if vault is not None:
-            changed = vault.push()
-            skipped = list(getattr(vault, "last_skipped_large", []) or [])
-            if skipped:
-                st.session_state["_vault-error"] = (
-                    "Sebagian file terlalu besar untuk brankas permanen (>200 MB/file): "
-                    + ", ".join(skipped[:5])
-                    + (f" (+{len(skipped) - 5} lagi)" if len(skipped) > 5 else "")
-                    + ". Data tetap di disk server sementara; pecah file agar aman dari restart Cloud."
-                )
-            return int(changed or 0)
+        _note_vault_warnings(vault)
+        if getattr(vault, "pushing", False):
+            vault.push_again = True
+            return 0
+        vault.pushing = True
+        vault.push_again = False
+        threading.Thread(target=_vault_push_worker, args=(vault,), daemon=True).start()
     except Exception as exc:  # noqa: BLE001
         st.session_state["_vault-error"] = str(exc)
     return 0
@@ -320,11 +406,14 @@ def show_vault_status() -> None:
     if CLOUD_MIRROR:
         st.caption("Localhost ini salinan baca-saja dari Cloud: data dan hasil analisa diambil dari database, tidak dikirim balik.")
         return
-    # Ringkasan ukuran (SUM seluruh isi file di database + ukuran database) berat di Postgres: dihitung ulang tiap 5 menit.
+    # SUM panjang bytea di Postgres menahan halaman (termasuk Upload data). Angka diisi di latar, tidak di klik ini.
     cached = getattr(vault, "summary_cache", None)
     if not cached or time.time() - cached[0] > 300:
-        cached = (time.time(), vault.summary(), database_size_mb(get_engine()))
-        vault.summary_cache = cached
+        if not getattr(vault, "summarizing", False):
+            vault.summarizing = True
+            threading.Thread(target=_vault_summary_worker, args=(vault,), daemon=True).start()
+        st.caption("Data latih disalin ke database permanen di latar belakang, jadi unggah dan klik tidak menunggu brankas.")
+        return
     (files, size, stored), used = cached[1], cached[2]
     cfg = storage_settings(current_params())
     usage = f" Database terpakai {format_number(used, 0)} dari {format_number(cfg['kuota_mb'])} MB." if used is not None else ""
@@ -401,8 +490,9 @@ def import_lead_time() -> tuple[float, float] | None:
     return stats
 
 
-def store_frames() -> StoreFrames:
+def store_frames():
     """Data stok, iklan, performa, deskripsi, kompetitor dari 9 menu upload; dibaca ulang bila ada upload baru."""
+    _bind_enrich()
     path = DATA_STORE.registry_path
     sources = DATA_STORE.root / "sources"
     file_stamp = []
@@ -2092,13 +2182,10 @@ def _process_upload(store, spec, files) -> dict:
             status.update(label="Gagal menyimpan", state="error")
             outcome["message"] = f"Gagal menyimpan ke data latih: {exc}"
             return outcome
-        bar.progress(1.0, text="Menyalin data latih ke database permanen...")
-        try:
-            sync_file_vault()
-        except Exception as exc:  # noqa: BLE001 - simpan lokal sudah berhasil; brankas opsional
-            st.session_state["_vault-error"] = str(exc)
+        # Brankas jalan di latar. Simpan lokal sudah selesai; halaman tidak menunggu Postgres.
+        sync_file_vault()
         vault_warn = st.session_state.get("_vault-error")
-        status.update(label=f"Selesai: {total} file diproses dan disimpan", state="complete", expanded=False)
+        status.update(label=f"Selesai: {total} file tersimpan", state="complete", expanded=False)
     message = result.message
     if vault_warn:
         outcome["warning"] = (outcome.get("warning") + " · " if outcome.get("warning") else "") + (
@@ -2106,6 +2193,62 @@ def _process_upload(store, spec, files) -> dict:
         )
     outcome.update(level="success", message=message, keys=list(keys))
     return outcome
+
+
+@st.fragment
+def _training_file_fragment(spec_key: str) -> None:
+    """Kotak unggah saja. Pilih file / Simpan tidak mengulang vault, hash, atau bongkar transaksi."""
+    spec = SOURCE_SPECS[spec_key]
+    notice_key = f"training-{spec.key}"
+    result_key = f"upload-result-{spec.key}"
+    show_upload_notice(notice_key)
+    round_no = int(st.session_state.get(f"upload-round-{spec.key}", 0))
+    uploaded = st.file_uploader(
+        spec.label,
+        type=["csv", "xlsx", "xls"],
+        accept_multiple_files=True,
+        key=f"uploader-{spec.key}-{round_no}",
+        label_visibility="collapsed",
+    )
+    st.markdown(
+        f"<div class='upload-note'>Tipe file CSV, XLSX, atau XLS. Maksimal {MAX_FILES} lampiran, "
+        f"total {MAX_UPLOAD_LABEL} (batas Streamlit Cloud). Setelah nama file muncul, tekan <b>Simpan</b>. "
+        "Unggahan baru menambah data latih, tidak menghapus file lama.</div>",
+        unsafe_allow_html=True,
+    )
+    files = list(uploaded or [])
+    if not files:
+        st.caption("Pilih file. Nama file dan status pemeriksaan muncul di sini sebelum Simpan.")
+    else:
+        with st.spinner("Memeriksa file yang dipilih…"):
+            ok, guard_message = check_upload_batch(files)
+        file_check(ok, guard_message)
+        if ok and st.button("Simpan", type="primary", key=f"upload-save-{spec.key}-{round_no}"):
+            outcome = _process_upload(DATA_STORE, spec, files)
+            st.session_state[result_key] = outcome
+            if outcome["level"] == "success":
+                mark_upload_done(spec.key)
+                set_upload_notice(notice_key, True, outcome.get("message") or "File berhasil disimpan.")
+                st.session_state["upload-imported-keys"] = outcome["keys"]
+                st.session_state[f"upload-round-{spec.key}"] = round_no + 1
+                st.session_state["_data-dirty"] = True
+            else:
+                set_upload_notice(
+                    notice_key,
+                    False,
+                    outcome.get("message") or "Unggahan gagal. Perbaiki file lalu coba lagi.",
+                )
+            # scope=app: menu "Siap" ikut terbarui. Bukan scope fragment (tombol bisa terproses dua kali).
+            st.rerun(scope="app")
+    saved = st.session_state.get(result_key)
+    if isinstance(saved, dict):
+        if saved.get("level") == "success" and can(AUTH_USER.role, "jalankan_analisa"):
+            st.info("Data tersimpan. Lanjut ke **Langkah 3 · Jalankan analisa** di bawah agar hasil memakai data ini.")
+        if saved.get("warning"):
+            st.warning(saved["warning"])
+        if saved.get("rows"):
+            st.caption("File terakhir yang diproses")
+            show_table(pd.DataFrame(saved["rows"]))
 
 
 def show_training_uploads(groups=UPLOAD_GROUPS) -> tuple[list[str], str | None]:
@@ -2217,60 +2360,9 @@ def show_training_uploads(groups=UPLOAD_GROUPS) -> tuple[list[str], str | None]:
             return imported_keys, load_error
         selected_spec = by_key[picked_key]
         st.markdown(f"<div class='side-section'>{html.escape(selected_spec.label)}</div>", unsafe_allow_html=True)
-        result_key = f"upload-result-{selected_spec.key}"
-        notice_key = f"training-{selected_spec.key}"
-        # Di luar st.form: pilih file memicu rerun → nama file & cek isi terlihat sebelum Simpan
-        # (pola sama margin/target; form+file_uploader di Cloud sering terasa “tidak ada respons”).
-        show_upload_notice(notice_key)
-        round_no = int(st.session_state.get(f"upload-round-{selected_spec.key}", 0))
-        uploaded = st.file_uploader(
-            selected_spec.label,
-            type=["csv", "xlsx", "xls"],
-            accept_multiple_files=True,
-            key=f"uploader-{selected_spec.key}-{round_no}",
-            label_visibility="collapsed",
-        )
-        st.markdown(
-            f"<div class='upload-note'>Tipe file CSV, XLSX, atau XLS. Maksimal {MAX_FILES} lampiran, "
-            f"total {MAX_UPLOAD_LABEL} (batas Streamlit Cloud). Setelah nama file muncul, tekan <b>Simpan</b>. "
-            "Unggahan baru menambah data latih, tidak menghapus file lama.</div>",
-            unsafe_allow_html=True,
-        )
-        files = list(uploaded or [])
-        if not files:
-            st.caption("Pilih file lalu tunggu namanya muncul di kotak unggah. Baru setelah itu tekan Simpan.")
-        else:
-            ok, guard_message = check_upload_batch(files)
-            file_check(ok, guard_message)
-            if ok and st.button("Simpan", type="primary", key=f"upload-save-{selected_spec.key}-{round_no}"):
-                # Selama file diproses, sembunyikan sisa tampilan dari run sebelumnya agar halaman tidak tampil dobel.
-                st.markdown("<style>[data-stale='true']{display:none !important;}</style>", unsafe_allow_html=True)
-                outcome = _process_upload(store, selected_spec, files)
-                st.session_state[result_key] = outcome
-                if outcome["level"] == "success":
-                    mark_upload_done(selected_spec.key)
-                    set_upload_notice(notice_key, True, outcome.get("message") or "File berhasil disimpan.")
-                    st.session_state["upload-imported-keys"] = outcome["keys"]
-                    st.session_state[f"upload-round-{selected_spec.key}"] = round_no + 1
-                else:
-                    set_upload_notice(
-                        notice_key,
-                        False,
-                        outcome.get("message") or "Unggahan gagal. Perbaiki file lalu coba lagi.",
-                    )
-                    load_error = outcome.get("message")
-                st.rerun()
+        # Fragment: pilih file hanya mengulang kotak ini (spinner + cek), bukan seluruh app.
+        _training_file_fragment(selected_spec.key)
         imported_keys = list(st.session_state.pop("upload-imported-keys", []) or [])
-        saved = st.session_state.get(result_key)
-        if isinstance(saved, dict):
-            # Pesan sukses/gagal utama lewat show_upload_notice; di sini detail baris + lanjut analisa.
-            if saved.get("level") == "success" and can(AUTH_USER.role, "jalankan_analisa"):
-                st.info("Data tersimpan. Lanjut ke **Langkah 3 · Jalankan analisa** di bawah agar hasil memakai data ini.")
-            if saved.get("warning"):
-                st.warning(saved["warning"])
-            if saved.get("rows"):
-                st.caption("File terakhir yang diproses")
-                show_table(pd.DataFrame(saved["rows"]))
     return imported_keys, load_error
 
 
@@ -2549,33 +2641,68 @@ def _newest_order_day_cached(library_dir: str, key: str, file_stamp: float) -> d
     return None if pd.isna(stamp) else stamp.date()
 
 
+_ORDER_DAY_JOB = False
+_ORDER_DAY_MISS: set[str] = set()
+
+
+def _order_day_worker(library_dir: str, key: str) -> None:
+    """Unpack satu pickle di luar skrip, lalu catat tanggalnya di katalog."""
+    global _ORDER_DAY_JOB
+    try:
+        path = Path(library_dir) / f"{key}.pkl"
+        bundle = pd.read_pickle(path)
+        orders = bundle.get("orders") if isinstance(bundle, dict) else None
+        if not isinstance(orders, pd.DataFrame) or orders.empty or "order_time" not in orders.columns:
+            _ORDER_DAY_MISS.add(key)
+            return
+        stamp = pd.to_datetime(orders["order_time"], errors="coerce").max()
+        if pd.isna(stamp):
+            _ORDER_DAY_MISS.add(key)
+            return
+        library_store.remember_order_until(key, stamp.date())
+    except Exception:
+        _ORDER_DAY_MISS.add(key)
+    finally:
+        _ORDER_DAY_JOB = False
+
+
 def newest_order_day() -> date | None:
-    """Tanggal pesanan terakhir di data transaksi tersimpan. Diingat per file bulan, jadi beranda tidak membaca ulang tiap klik."""
+    """Tanggal pesanan terakhir. Katalog dulu; pickle bulan hanya di latar bila tanggal belum tercatat."""
+    global _ORDER_DAY_JOB
     dated = sorted(item["key"] for item in list_months() if str(item["key"])[:4].isdigit())
     if not dated:
-        return None
+        return library_store.catalog_order_until()
     key = dated[-1]
+    recorded = library_store.catalog_order_until(key)
+    if recorded is not None:
+        return recorded
+    if _ORDER_DAY_JOB or key in _ORDER_DAY_MISS:
+        return None
     path = library_store.LIBRARY_DIR / f"{key}.pkl"
-    file_stamp = path.stat().st_mtime if path.exists() else 0.0
-    cached = st.session_state.get("_newest-order-day")
-    if isinstance(cached, tuple) and cached[0] == (key, file_stamp):
-        return cached[1]
-    found = _newest_order_day_cached(str(library_store.LIBRARY_DIR), key, file_stamp)
-    st.session_state["_newest-order-day"] = ((key, file_stamp), found)
-    return found
+    if not path.exists():
+        return None
+    _ORDER_DAY_JOB = True
+    threading.Thread(target=_order_day_worker, args=(str(library_store.LIBRARY_DIR), key), daemon=True).start()
+    return None
 
 
 def run_data_until(run_id: int | None) -> date | None:
     if run_id is None:
         return None
+    cached = st.session_state.get("_run-until")
+    if isinstance(cached, tuple) and cached[0] == int(run_id):
+        return cached[1]
     try:
         info = get_features().read("run_info")
         match = info.loc[info["run_id"].astype(int) == int(run_id), "data_until"]
     except Exception:
         return None
     if match.empty or pd.isna(match.iloc[0]):
-        return None
-    return pd.Timestamp(match.iloc[0]).date()
+        value = None
+    else:
+        value = pd.Timestamp(match.iloc[0]).date()
+    st.session_state["_run-until"] = (int(run_id), value)
+    return value
 
 
 def _opened_run_id() -> int | None:
@@ -2590,7 +2717,17 @@ def analysis_status() -> dict:
     today = date.today()
     latest = _latest_ready_run()
     keys = daily_run_keys(latest)
-    changed = latest is not None and (not keys or current_data_hash(keys) != str(latest.data_hash or ""))
+    # Hash isi file (bisa ratusan MB) tidak dijalankan di sini. Unggahan sesi ini, atau hash yang sudah
+    # selesai di latar, yang menandai "ada data baru".
+    changed = False
+    if latest is not None:
+        if st.session_state.get("_data-dirty"):
+            changed = True
+        hashed = current_data_hash(keys, block=False)
+        if hashed is not None:
+            changed = hashed != str(latest.data_hash or "")
+            if not changed:
+                st.session_state["_data-dirty"] = False
     run_day = None
     if latest is not None:
         try:
@@ -2671,8 +2808,14 @@ def show_daily_journey(status: dict, *, where: str) -> None:
         tx_today = not journey.upload_due("transactions", _parse_day(tx_updated), today)
         settings = last_run_settings()
         cols = st.columns(3, gap="medium")
+        if status["data_until"]:
+            upload_lead = f"Transaksi s.d. <b>{format_id_date(status['data_until'])}</b>"
+        elif status["keys"]:
+            upload_lead = "Tanggal pesanan terakhir sedang dibaca di latar (halaman tidak menunggu)."
+        else:
+            upload_lead = "Belum ada transaksi tersimpan"
         upload_lines = [
-            f"Transaksi s.d. <b>{format_id_date(status['data_until'])}</b>" if status["data_until"] else "Belum ada transaksi tersimpan",
+            upload_lead,
             f"Terakhir diunggah {tx_updated}" if tx_updated else "Belum pernah diunggah",
             "Stok, iklan, produk, target: unggah hanya bila berubah.",
         ]
@@ -2774,16 +2917,47 @@ def guard_storage(repo: RunRepository) -> None:
         st.session_state["_storage-error"] = str(exc)
 
 
-def current_data_hash(keys) -> str:
-    """Sidik isi data latih (bulan terpilih) + data stok, di-cache per waktu ubah file."""
+_HASH_CACHE: dict[tuple, str] = {}
+_HASH_JOBS: set[tuple] = set()
+
+
+def _training_stamp(keys) -> tuple:
     keys = tuple(sorted(str(key) for key in keys))
     paths = [library_store.LIBRARY_DIR / f"{key}.pkl" for key in keys] + [DATA_STORE.registry_path]
-    stamp = tuple(path.stat().st_mtime if path.exists() else 0.0 for path in paths)
-    cached = st.session_state.get("_data-hash")
-    if isinstance(cached, tuple) and cached[0] == (keys, stamp):
-        return cached[1]
+    stamp = []
+    for path in paths:
+        try:
+            info = path.stat()
+            stamp.append((path.name, info.st_size, info.st_mtime_ns))
+        except OSError:
+            stamp.append((path.name, 0, 0))
+    return keys, tuple(stamp)
+
+
+def _hash_worker(keys: tuple[str, ...], stamp: tuple) -> None:
+    try:
+        paths = [library_store.LIBRARY_DIR / f"{key}.pkl" for key in keys] + [DATA_STORE.registry_path]
+        _HASH_CACHE[stamp] = training_data_hash(paths, extra="|".join(keys))
+    except Exception:
+        return
+    finally:
+        _HASH_JOBS.discard(stamp)
+
+
+def current_data_hash(keys, *, block: bool = True) -> str | None:
+    """Sidik isi data latih. block=False mengembalikan None dan menghitung di latar (login/unggah tidak menunggu)."""
+    keys, stamp = _training_stamp(keys)
+    hit = _HASH_CACHE.get(stamp)
+    if hit:
+        return hit
+    if not block:
+        if stamp not in _HASH_JOBS:
+            _HASH_JOBS.add(stamp)
+            threading.Thread(target=_hash_worker, args=(keys, stamp), daemon=True).start()
+        return None
+    paths = [library_store.LIBRARY_DIR / f"{key}.pkl" for key in keys] + [DATA_STORE.registry_path]
     value = training_data_hash(paths, extra="|".join(keys))
-    st.session_state["_data-hash"] = ((keys, stamp), value)
+    _HASH_CACHE[stamp] = value
     return value
 
 
@@ -2949,6 +3123,7 @@ def save_analysis_run(analysis: dict, *, duration: float, window_start: date, wi
     except Exception as exc:
         st.session_state["run-error"] = f"Analisa selesai, tetapi belum tersimpan ke riwayat: {exc}"
         return
+    st.session_state["_data-dirty"] = False
     sync_file_vault()
     _run_keys_map()[record.id] = keys
     st.session_state["_run-save-katalog"] = record.id
@@ -3424,9 +3599,9 @@ def show_prediction_inputs() -> None:
     with upload_box:
         imported_keys, load_error = show_training_uploads()
         st.markdown("<div class='side-section'>Cek kualitas data tersimpan</div>", unsafe_allow_html=True)
-        show_training_summary()
-    orders_raw = pd.DataFrame()
-    source_raw = pd.DataFrame()
+        # Konsolidasi membaca seluruh sumber. Hanya saat diminta, supaya unggah tidak menunggu.
+        if st.checkbox("Tampilkan ringkasan data tersimpan", key="upload-show-summary"):
+            show_training_summary()
     source_key = "empty"
     saved_months = list_months()
     selected_library: list[str] = []
@@ -3477,10 +3652,9 @@ def show_prediction_inputs() -> None:
             current_key = f"{today_ts.year:04d}-{today_ts.month:02d}"
             if current_key in selected_library:
                 st.caption(f"{_library_label(current_key)}: bulan berjalan, data s.d. hari ini.")
-            if selected_library:
-                orders_raw, source_raw, source_key = _orders_from_library(selected_library)
-            else:
-                source_key = "library:none"
+            # Jangan unpack pickle bulan di halaman ini. Jalankan analisa yang membaca data latih.
+            source_key = "library:" + ",".join(selected_library) if selected_library else "library:none"
+            if not selected_library:
                 st.warning("Pilih rentang tanggal yang memuat data tersimpan.")
         else:
             st.caption("Belum ada data tersimpan. Unggah laporan di langkah 1.")
@@ -3491,15 +3665,6 @@ def show_prediction_inputs() -> None:
             key="train-exclude",
             help="Aktif: model belajar dari permintaan bersih (batal & retur tidak dihitung). Berlaku untuk analisa yang dijalankan dari sini dan analisa harian berikutnya.",
         )
-    if (
-        isinstance(source_raw, pd.DataFrame)
-        and not source_raw.empty
-        and (not isinstance(orders_raw, pd.DataFrame) or orders_raw.empty)
-    ):
-        rebuilt = clean_order_frame(source_raw)
-        if not rebuilt.empty:
-            orders_raw = rebuilt
-
     params = current_params()
     training_months = len(selected_library)
     with period_box:
@@ -3548,10 +3713,11 @@ def show_prediction_inputs() -> None:
         )
 
         st.markdown("<div class='side-section'>Safety stock</div>", unsafe_allow_html=True)
+        # Tanpa memindai transaksi di halaman unggah. Kotak persen tetap yang dipakai analisa.
         rec = recommended_service_level(
             period,
             params,
-            orders_raw if isinstance(orders_raw, pd.DataFrame) else None,
+            None,
             used_default=not any(
                 changed_from_default(params, path)
                 for path in ("margin.hpp_pct_harga", "gudang.biaya_kehabisan_pct", "gudang.biaya_simpan_pct_tahun")
@@ -3583,6 +3749,7 @@ def show_prediction_inputs() -> None:
                 hpp_pct=float(params["margin"]["hpp_pct_harga"]),
             )
         st.markdown(safety_recommendation_html(rec, service, impact, period), unsafe_allow_html=True)
+        st.caption("Saran di halaman unggah memakai parameter bisnis. Analisa memakai persentase yang terisi di kotak ini. Rumus safety stock sama.")
 
     exclude = bool(st.session_state.get("train-exclude", last["exclude"]))
     chosen = (period, sidebar_metric, int(service), tuple(selected_library), exclude)
@@ -3600,11 +3767,12 @@ def show_prediction_inputs() -> None:
             unsafe_allow_html=True,
         )
         if run_col.button("Jalankan analisa → capai target", type="primary", use_container_width=True):
-            if not isinstance(orders_raw, pd.DataFrame) or orders_raw.empty:
+            if not selected_library:
                 st.session_state["input-error"] = "Pilih rentang data latih, atau unggah laporan, sebelum menjalankan analisa."
                 st.rerun()
             save_training_exclude(exclude)
-            request_analysis_run(
+            with st.spinner("Memeriksa sidik data latih…"):
+                request_analysis_run(
                 period=period,
                 metric=sidebar_metric,
                 service=int(service),
@@ -7927,6 +8095,7 @@ def build_forecast(
     progress=None,
 ):
     """Satu jalur prediksi: Level terkini → ensemble (bila ada bobot/evaluasi) → harga 4 minggu → safety stock."""
+    _bind_forecast()
     from src.forecast import forecast_items, forecast_revenue
 
     horizon = horizon_day_count(period, as_of)
@@ -8849,10 +9018,11 @@ def enriched_catalog(
     horizon_days: int,
     orders: pd.DataFrame,
     orders_all: pd.DataFrame,
-    frames: StoreFrames,
+    frames,
     params: dict,
 ) -> pd.DataFrame:
     """Katalog + tabel keputusan (SS, Butuh, Stok), iklan, label, segmen; disimpan selama input sama."""
+    _bind_enrich()
     if catalog is None or catalog.empty:
         return catalog
     store_stamp = st.session_state.get("_store-frames", (None,))[0]
@@ -8975,7 +9145,7 @@ ROUTE_CHANGED = sync_route(st.session_state, st.query_params, allowed_sheets(AUT
 # Beranda tidak membuka file hasil analisa. Halaman lain (hasil, Setting, Upload data) memuatnya seperti biasa,
 # supaya angka di Setting tetap memakai transaksi analisa terakhir, bukan bergantung urutan klik.
 if (
-    route_from_state(st.session_state, allowed_sheets(AUTH_USER.role, APP_SHEETS))[0] not in (PAGE_HOME, PAGE_USERS, PAGE_PASSWORD)
+    not skips_result_autoload(route_from_state(st.session_state, allowed_sheets(AUTH_USER.role, APP_SHEETS))[0])
     and not st.session_state.get("_autoload-done")
 ):
     # Tanda "selesai" baru dipasang setelah analisa terakhir termuat: bila rerun pertama terputus (klik / sambung ulang),
@@ -9066,6 +9236,10 @@ with PAGE_ROOT.container(key="page-root"):
         st.stop()
     if editing_input:
         show_prediction_inputs()
+
+    _bind_enrich()
+    _bind_forecast()
+    _bind_decision_ui()
 
     run_notice = st.session_state.pop("run-error", None)
     if run_notice:
