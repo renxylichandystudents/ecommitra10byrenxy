@@ -1,5 +1,11 @@
 # Status terbaru aplikasi
 
+Diperbarui: 29 November 2026 (Katalog algoritma 2020–2026: lima model permintaan ikut diukur).
+
+- Dari 950 entri katalog, yang dipasang: **NLinear, DLinear, SparseTSF, CycleNet, FITS** (NumPy). Mereka diukur WAPE/MAPE/RMSE pada walk-forward yang sama dengan Level terkini, MA28, exponential smoothing, XGBoost, LightGBM, dan Prophet.
+- Yang mengalahkan MA28 boleh masuk ensemble. Pemenang per segmen ABC-XYZ tetap menjadi prediksi yang dipakai stok, iklan, ranking, dan laporan. Rumus Level terkini dan safety stock tidak diubah.
+- Model gambar, LLM, dan jaringan dalam (N-BEATS, TFT, PatchTST, Mamba, Chronos) tidak dipasang: bukan input keputusan, atau butuh PyTorch yang tidak muat di Streamlit Cloud. Alasannya ada di Evaluasi model › Metodologi.
+
 Diperbarui: 29 November 2026 (Upload data: pilih file tidak menyalin isi, simpan transaksi tidak hash seluruh tabel).
 
 - Kotak unggah hanya membaca ukuran file. Isi Excel/CSV baru dibaca saat Simpan, jadi memilih file tidak lagi menyalin puluhan MB ke memori.

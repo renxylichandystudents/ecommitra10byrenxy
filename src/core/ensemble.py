@@ -430,10 +430,34 @@ def model_forecasts_multi(matrix: DemandMatrix, horizons) -> tuple[dict[int, dic
     days = matrix.values.shape[1] if matrix.values.size else 0
     lstm_note = lstm_status(days, max(horizons))
     availability.skipped[MODEL_LSTM] = lstm_note or "disiapkan, belum diaktifkan pada versi ini"
+    from src.core.catalog_models import CATALOG_NOTES, catalog_forecasts
+
+    catalog, failed = catalog_forecasts(matrix, horizons)
+    for horizon in horizons:
+        for name, values in catalog.get(horizon, {}).items():
+            out[horizon][name] = values
+    for name in {name for bucket in catalog.values() for name in bucket}:
+        availability.active[name] = CATALOG_NOTES.get(name, "model katalog 2020–2026")
+    availability.skipped.update(failed)
     return out, availability
 
 
-ENSEMBLE_MEMBERS = (MODEL_GBM, MODEL_GBM_FALLBACK, MODEL_LGBM, MODEL_PROPHET, MODEL_ES, MODEL_MA, MODEL_LEVEL)
+from src.core.catalog_models import MODEL_CYCLE, MODEL_DLINEAR, MODEL_FITS, MODEL_NLINEAR, MODEL_SPARSE
+
+ENSEMBLE_MEMBERS = (
+    MODEL_GBM,
+    MODEL_GBM_FALLBACK,
+    MODEL_LGBM,
+    MODEL_PROPHET,
+    MODEL_ES,
+    MODEL_MA,
+    MODEL_LEVEL,
+    MODEL_NLINEAR,
+    MODEL_DLINEAR,
+    MODEL_SPARSE,
+    MODEL_CYCLE,
+    MODEL_FITS,
+)
 BIAS_KEY = "_koreksi_bias"
 
 

@@ -18,7 +18,7 @@ from src.core.evaluation import MAPE_TARGET_PCT, bias_pct, mape, rmse, wape
 
 STATE_FILE = "state.pkl"
 DETAIL_FILE = "eval_detail.pkl"
-DETAIL_VERSION = 2
+DETAIL_VERSION = 3
 HORIZON_ORDER = ("hari", "minggu", "bulan", "kuartal")
 HORIZON_NAMES = {"hari": "Hari", "minggu": "Minggu", "bulan": "Bulan", "kuartal": "Kuartal"}
 SEGMENT_LABEL = "Ensemble per segmen"
@@ -28,6 +28,7 @@ MODEL_COLORS = {
     SEGMENT_LABEL: "#ee4d2d", "Ensemble": "#f6a58f", LEVEL_LABEL: "#64748b", BASELINE_LABEL: "#0f766e",
     "Exponential Smoothing": "#1b3da6", "Gradient Boosting global": "#7c3aed", "XGBoost global": "#7c3aed",
     "LightGBM global": "#a855f7", "Prophet": "#0891b2", "Aktual": "#0f172a",
+    "NLinear": "#b45309", "DLinear": "#c2410c", "SparseTSF": "#0e7490", "CycleNet": "#0369a1", "FITS": "#4338ca",
 }
 
 

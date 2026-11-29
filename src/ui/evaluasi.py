@@ -20,6 +20,7 @@ from plotly.subplots import make_subplots
 
 from src.core import model_history as H
 from src.core.decision_table import PERIOD_LABELS, build_decision_table
+from src.core.catalog_models import candidate_rows, skipped_rows
 from src.core.ensemble import MODEL_LEVEL, build_demand_matrix, feature_importance
 from src.core.evaluation import MAPE_TARGET_PCT
 from src.core.expert_system import action_steps, evaluate_rules, sku_facts
@@ -256,7 +257,7 @@ digraph G {
   data [label="9 menu upload\\n(transaksi, iklan, stok,\\nperforma, kompetitor)", fillcolor="#e0e7ff"];
   prep [label="Prapemrosesan\\nkalender harian per SKU\\nhari stok 0 = tersensor\\npromo & harga bersih"];
   seg [label="Segmentasi\\nABC · XYZ\\npola ADI/CV²"];
-  models [label="Model kandidat\\nLevel terkini · MA28 · ES\\nGradient Boosting · Prophet", fillcolor="#fef3c7"];
+  models [label="Model kandidat\\nLevel · MA28 · ES · boosting · Prophet\\nNLinear · DLinear · SparseTSF\\nCycleNet · FITS", fillcolor="#fef3c7"];
   wf [label="Walk-forward CV\\n≤ 6 lipatan bulanan\\n4 horizon", fillcolor="#fee2e2"];
   ens [label="Ensemble 1/WAPE\\n+ koreksi bias\\n+ model per segmen", fillcolor="#ffedd5"];
   ss [label="Safety stock & ROP\\nZ·σ·√(L+R) · Monte Carlo\\nMILP restock"];
@@ -281,7 +282,15 @@ def _methodology(outcome, records: dict, period: str, is_super: bool) -> None:
         {"Model": "Ensemble", "Peran": "gabungan", "Rumus / ide": "bobot ∝ 1/WAPE (hanya model yang mengalahkan MA28) × faktor koreksi bias"},
         {"Model": MODEL_SEGMENT, "Peran": "kandidat produksi", "Rumus / ide": "per segmen ABC-XYZ dipakai model dengan WAPE terkecil"},
         {"Model": "Model produksi", "Peran": "dipakai prediksi", "Rumus / ide": "model (tunggal, Ensemble, atau Ensemble per segmen) dengan WAPE luar sampel terkecil pada horizon terdekat"},
+        *candidate_rows(),
     ]), widths={"Model": 170, "Peran": 170})
+    st.markdown("**Katalog 2020–2026 yang tidak dipasang**")
+    st.caption(
+        "Berkas katalog memuat 950 algoritma. Yang dipasang hanya yang menghitung permintaan SKU bahan bangunan "
+        "tanpa PyTorch, lalu bersaing pada walk-forward yang sama dengan model lama. "
+        "Angka prediksi pemenang mengalir ke stok, iklan, ranking, dan laporan. Rumus Level terkini dan safety stock tidak diubah."
+    )
+    html_table(pd.DataFrame(skipped_rows()), widths={"Kelompok katalog": 280, "Alasan": 320})
     st.markdown("**Metrik evaluasi**")
     c1, c2 = st.columns(2)
     with c1:

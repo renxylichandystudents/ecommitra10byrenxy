@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src.core.catalog_models import MODEL_CYCLE, MODEL_DLINEAR, MODEL_FITS, MODEL_NLINEAR, MODEL_SPARSE
 from src.core.ensemble import (
     BIAS_KEY,
     MODEL_ENSEMBLE,
@@ -42,6 +43,11 @@ MODEL_KEYS = {
     MODEL_PROPHET: "prophet",
     MODEL_ENSEMBLE: "ensemble",
     "Ensemble per segmen": "ensemble_segmen",
+    MODEL_NLINEAR: "nlinear",
+    MODEL_DLINEAR: "dlinear",
+    MODEL_SPARSE: "sparse_tsf",
+    MODEL_CYCLE: "cyclenet",
+    MODEL_FITS: "fits",
 }
 FOLDS = 6
 SEGMENT_KEY = "_model_per_segmen"
