@@ -69,6 +69,19 @@ class UploadGuardTest(unittest.TestCase):
     def test_size_text_indonesia(self):
         self.assertIn("KB", size_text(2048))
 
+    def test_filled_size_does_not_read_file_bytes(self):
+        class _NoRead:
+            name = "sales.xlsx"
+            size = 4096
+
+            def getvalue(self):
+                raise AssertionError("cek pilih-file tidak boleh menyalin isi")
+
+        ok, message = check_upload_batch([_NoRead()])
+        self.assertTrue(ok)
+        self.assertIn("sales.xlsx", message)
+        self.assertEqual(empty_file_names([_NoRead()]), [])
+
     def test_limit_matches_streamlit_config_note(self):
         # Jangan kembali ke 1 GB: Cloud memotong di maxUploadSize=200.
         self.assertEqual(MAX_UPLOAD_BYTES, 200 * 1024 * 1024)

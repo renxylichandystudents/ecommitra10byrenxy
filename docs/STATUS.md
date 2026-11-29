@@ -1,5 +1,11 @@
 # Status terbaru aplikasi
 
+Diperbarui: 29 November 2026 (Upload data: pilih file tidak menyalin isi, simpan transaksi tidak hash seluruh tabel).
+
+- Kotak unggah hanya membaca ukuran file. Isi Excel/CSV baru dibaca saat Simpan, jadi memilih file tidak lagi menyalin puluhan MB ke memori.
+- Simpan transaksi tidak lagi mengubah seluruh tabel jadi teks untuk sidik baris bila kunci pesanan+SKU ada. Arsip sumber yang kolom uangnya campuran angka dan teks (mis. `4.900`) ditulis parquet, bukan pickle ~40 MB.
+- Halaman Upload data tidak memulai hash seluruh file bulan. Rumus prediksi dan safety stock tidak diubah.
+
 Diperbarui: 29 November 2026 (Upload data tidak lagi diam / nunggu kerja berat).
 
 - Pilih file dan Simpan di **Upload data** hanya mengulang kotak unggah (`st.fragment`): spinner “Memeriksa file…”, lalu status proses, lalu pesan sukses/gagal. Tidak menunggu brankas, hash seluruh transaksi, atau bongkar pickle bulan.

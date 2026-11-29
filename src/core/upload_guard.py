@@ -32,10 +32,20 @@ def file_byte_size(item: Any) -> int:
 
 
 def empty_file_names(files: Sequence[Any]) -> list[str]:
-    """Nama file yang isinya kosong (belum selesai transfer browser → server)."""
+    """Nama file yang isinya kosong (belum selesai transfer browser → server).
+
+    Ukuran yang sudah terisi (> 0) cukup sebagai bukti isi ada. Jangan panggil getvalue()
+    di sini: itu menyalin seluruh file (Excel pesanan bisa puluhan MB) hanya untuk cek kosong,
+    dan itu yang membuat kotak unggah terasa macet begitu file dipilih.
+    """
     empty: list[str] = []
     for item in files:
         name = str(getattr(item, "name", "Lampiran") or "Lampiran")
+        size = getattr(item, "size", None)
+        if isinstance(size, int):
+            if size <= 0:
+                empty.append(name)
+            continue
         getvalue = getattr(item, "getvalue", None)
         if callable(getvalue):
             data = getvalue()
@@ -52,15 +62,6 @@ def check_upload_batch(files: Sequence[Any]) -> tuple[bool, str]:
     items = list(files or [])
     if not items:
         return False, "Belum ada file dipilih. Pilih CSV/XLSX/XLS dulu, tunggu nama file muncul, lalu tekan Simpan."
-    empty = empty_file_names(items)
-    if empty:
-        joined = ", ".join(empty[:5])
-        more = f" (+{len(empty) - 5} lagi)" if len(empty) > 5 else ""
-        return (
-            False,
-            f"Isi file kosong atau belum selesai diunggah browser: {joined}{more}. "
-            "Tunggu transfer selesai (nama file terlihat), lalu pilih ulang bila perlu, kemudian tekan Simpan.",
-        )
     if len(items) > MAX_FILES:
         return False, f"Maksimal {MAX_FILES} file. Yang dipilih {len(items)} file."
     total = sum(file_byte_size(item) for item in items)
@@ -69,6 +70,15 @@ def check_upload_batch(files: Sequence[Any]) -> tuple[bool, str]:
             False,
             f"Total ukuran file {size_text(total)} melebihi batas {MAX_UPLOAD_LABEL} "
             "(batas Streamlit Community Cloud). Pecah unggahan atau kompres file.",
+        )
+    empty = empty_file_names(items)
+    if empty:
+        joined = ", ".join(empty[:5])
+        more = f" (+{len(empty) - 5} lagi)" if len(empty) > 5 else ""
+        return (
+            False,
+            f"Isi file kosong atau belum selesai diunggah browser: {joined}{more}. "
+            "Tunggu transfer selesai (nama file terlihat), lalu pilih ulang bila perlu, kemudian tekan Simpan.",
         )
     names = ", ".join(str(getattr(item, "name", "Lampiran")) for item in items[:5])
     more = f" (+{len(items) - 5} lagi)" if len(items) > 5 else ""

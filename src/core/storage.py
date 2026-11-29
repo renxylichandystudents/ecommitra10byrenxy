@@ -147,6 +147,34 @@ def _unique_columns(values: list[object]) -> list[str]:
     return names
 
 
+def _parquet_ready(frame: pd.DataFrame) -> pd.DataFrame:
+    """Kolom object campuran (angka float + teks '4.900') membuat pyarrow gagal, lalu simpan jatuh ke pickle.
+
+    Pickle transaksi ~40 MB terurai jadi ~250 MB di memori setiap Simpan. Kolom campuran diubah ke teks
+    hanya untuk arsip sumber; angka yang sudah bertipe numerik tidak diubah. Prediksi memakai salinan
+    library (orders), bukan arsip ini.
+    """
+    if frame.empty:
+        return frame
+    mixed: list[str] = []
+    for column in frame.columns:
+        series = frame[column]
+        if series.dtype != object:
+            continue
+        sample = series.dropna()
+        if sample.empty:
+            continue
+        kinds = set(sample.map(type).unique())
+        if len(kinds) > 1 or bytes in kinds or bytearray in kinds:
+            mixed.append(column)
+    if not mixed:
+        return frame
+    out = frame.copy()
+    for column in mixed:
+        out[column] = out[column].astype("string")
+    return out
+
+
 def read_excel_fast(data: bytes, **kwargs):
     """Excel lewat calamine (±7× lebih cepat dari openpyxl); openpyxl tetap jadi cadangan."""
     try:
@@ -297,7 +325,7 @@ class LocalDataStore:
     def _write_frame(self, source_key: str, frame: pd.DataFrame) -> str:
         parquet = self._source_path(source_key, "parquet")
         try:
-            frame.to_parquet(parquet, index=False)
+            _parquet_ready(frame).to_parquet(parquet, index=False)
             legacy = self._source_path(source_key, "pickle")
             if legacy.exists():
                 legacy.unlink()
@@ -338,10 +366,6 @@ class LocalDataStore:
         incoming = incoming.copy()
         incoming["_submitted_at"] = stamp
         incoming["_source_key"] = source_key
-        incoming["_row_hash"] = pd.util.hash_pandas_object(
-            incoming.drop(columns=["_submitted_at"], errors="ignore").astype(str).fillna(""),
-            index=False,
-        ).astype(str)
         previous = self.read_source(source_key)
         before_rows = int(len(previous))
 
@@ -366,6 +390,11 @@ class LocalDataStore:
             if subset:
                 merged = merged.drop_duplicates(subset=subset, keep="last")
             else:
+                # Hanya bila tidak ada kunci dedup. astype(str) pada puluhan ribu baris menyalin seluruh tabel.
+                merged["_row_hash"] = pd.util.hash_pandas_object(
+                    merged.drop(columns=["_submitted_at", "_row_hash"], errors="ignore").astype(str).fillna(""),
+                    index=False,
+                ).astype(str)
                 merged = merged.drop_duplicates("_row_hash", keep="last")
 
         fmt = self._write_frame(source_key, merged.reset_index(drop=True))

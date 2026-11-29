@@ -2220,8 +2220,8 @@ def _training_file_fragment(spec_key: str) -> None:
     if not files:
         st.caption("Pilih file. Nama file dan status pemeriksaan muncul di sini sebelum Simpan.")
     else:
-        with st.spinner("Memeriksa file yang dipilih…"):
-            ok, guard_message = check_upload_batch(files)
+        # Cek ukuran saja. Isi file baru dibaca saat Simpan, supaya pilih file tidak menyalin Excel besar.
+        ok, guard_message = check_upload_batch(files)
         file_check(ok, guard_message)
         if ok and st.button("Simpan", type="primary", key=f"upload-save-{spec.key}-{round_no}"):
             outcome = _process_upload(DATA_STORE, spec, files)
@@ -2712,18 +2712,22 @@ def _opened_run_id() -> int | None:
     return int(active[0])
 
 
-def analysis_status() -> dict:
-    """Satu sumber status untuk Beranda, Upload data, dan halaman hasil."""
+def analysis_status(*, hash_contents: bool = True) -> dict:
+    """Satu sumber status untuk Beranda, Upload data, dan halaman hasil.
+
+    hash_contents=False di halaman Upload data: jangan mulai SHA seluruh pickle bulan (puluhan MB)
+    saat pengguna sedang memilih atau menyimpan file. Bendera unggahan sesi ini tetap menandai data baru.
+    """
     today = date.today()
     latest = _latest_ready_run()
     keys = daily_run_keys(latest)
-    # Hash isi file (bisa ratusan MB) tidak dijalankan di sini. Unggahan sesi ini, atau hash yang sudah
+    # Hash isi file (bisa ratusan MB) tidak menahan halaman. Unggahan sesi ini, atau hash yang sudah
     # selesai di latar, yang menandai "ada data baru".
     changed = False
     if latest is not None:
         if st.session_state.get("_data-dirty"):
             changed = True
-        hashed = current_data_hash(keys, block=False)
+        hashed = current_data_hash(keys, block=False) if hash_contents else None
         if hashed is not None:
             changed = hashed != str(latest.data_hash or "")
             if not changed:
@@ -3590,7 +3594,7 @@ def show_prediction_inputs() -> None:
         notice = st.session_state.pop("input-error", None)
         if notice:
             st.error(notice)
-        status = analysis_status()
+        status = analysis_status(hash_contents=False)
         show_status_banner(status)
     last = last_run_settings()
 

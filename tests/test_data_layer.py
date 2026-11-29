@@ -48,6 +48,19 @@ class StorageTests(unittest.TestCase):
             saved = store.read_source("transactions")
             self.assertEqual(result.rows_stored, 2)
             self.assertEqual(float(saved.loc[saved["order_id"].eq("INV-1"), "qty"].iloc[0]), 5)
+            self.assertEqual(store._read_registry()["sources"]["transactions"]["format"], "parquet")
+            self.assertFalse((Path(raw) / "sources" / "transactions.pkl").exists())
+
+    def test_mixed_money_column_still_saves_parquet(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            store = LocalDataStore(raw)
+            frame = pd.read_csv(FIXTURES / "transactions_fase1.csv")
+            frame["Total Diskon"] = [100.0, "4.900"]
+            store.submit_source("transactions", frame, filenames=["campuran.csv"], submitted_at="2026-10-01T08:00:00+07:00")
+            saved = store.read_source("transactions")
+            self.assertEqual(len(saved), 2)
+            self.assertEqual(store._read_registry()["sources"]["transactions"]["format"], "parquet")
+            self.assertFalse((Path(raw) / "sources" / "transactions.pkl").exists())
 
     def test_stock_submit_keeps_snapshots(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
