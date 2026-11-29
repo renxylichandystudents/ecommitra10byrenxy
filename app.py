@@ -129,7 +129,14 @@ from src.ui.analysis_dialog import analysis_markup, store_performance
 from src.core.labels import LABEL_ICONS
 from src.ui.common import link_buttons
 from src.ui.common import DEFAULT_NOTE, apply_saved_period, basis_guide, install_plotly_locale, batched_view, page_navigator, date_range_picker, excel_payload, reset_batches, cached_order_metrics, cached_sku_coverage, card, download_excel, exclude_status_card, explain, metric_card, period_filter, table_toolbar
+from src.ui.common import file_check, mark_upload_done, set_upload_notice, show_upload_notice
 from src.ui.common import fmt_pct as format_pct_id
+from src.core.upload_guard import (
+    MAX_FILES,
+    MAX_UPLOAD_LABEL,
+    check_upload_batch,
+    size_text as _size_text,
+)
 from src.core.metrics import EMPTY_ORDER_METRICS, ads_metrics, period_bounds
 from src.core.periods import format_period_label, month_year, prediction_window, same_target, window_days
 from src.ui.confirm import confirm_action
@@ -263,8 +270,11 @@ def _refresh_mirror(vault: FileVault) -> None:
         vault.refreshing = False
 
 
-def sync_file_vault() -> None:
-    """Salin file data/hasil yang baru berubah ke database. Gagal sinkron tidak menghentikan halaman."""
+def sync_file_vault() -> int:
+    """Salin file data/hasil yang baru berubah ke database. Gagal sinkron tidak menghentikan halaman.
+
+    Hasil: jumlah file yang berubah di brankas (0 bila mirror / tidak aktif / gagal).
+    """
     try:
         vault = file_vault()
         if vault is not None and CLOUD_MIRROR:
@@ -272,10 +282,21 @@ def sync_file_vault() -> None:
             if time.time() - getattr(vault, "refreshed_at", 0.0) > 300 and not getattr(vault, "refreshing", False):
                 vault.refreshing = True
                 threading.Thread(target=_refresh_mirror, args=(vault,), daemon=True).start()
-        elif vault is not None:
-            vault.push()
+            return 0
+        if vault is not None:
+            changed = vault.push()
+            skipped = list(getattr(vault, "last_skipped_large", []) or [])
+            if skipped:
+                st.session_state["_vault-error"] = (
+                    "Sebagian file terlalu besar untuk brankas permanen (>200 MB/file): "
+                    + ", ".join(skipped[:5])
+                    + (f" (+{len(skipped) - 5} lagi)" if len(skipped) > 5 else "")
+                    + ". Data tetap di disk server sementara; pecah file agar aman dari restart Cloud."
+                )
+            return int(changed or 0)
     except Exception as exc:  # noqa: BLE001
         st.session_state["_vault-error"] = str(exc)
+    return 0
 
 
 def show_vault_status() -> None:
@@ -1924,16 +1945,11 @@ def cached_folder(stamp: tuple[float, ...]) -> pd.DataFrame:
     return folder_frame()
 
 
-MAX_FILES = 50
-MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
-
-
-def _size_text(size: int) -> str:
-    return f"{int(size or 0) / 1024:,.1f} KB".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
 def parse_uploaded_files(files, spec, on_file=None) -> tuple[pd.DataFrame, pd.DataFrame, list[dict]]:
     """Baca file satu per satu (cache per isi file). Hasil: pesanan bersih, data mentah gabungan, baris per file."""
+    ok, guard_message = check_upload_batch(files)
+    if not ok:
+        raise ValueError(guard_message)
     orders_parts: list[pd.DataFrame] = []
     frames: list[pd.DataFrame] = []
     rows: list[dict] = []
@@ -1942,6 +1958,11 @@ def parse_uploaded_files(files, spec, on_file=None) -> tuple[pd.DataFrame, pd.Da
         if on_file is not None:
             on_file(index, len(files), item.name)
         data = item.getvalue()
+        if not data:
+            raise ValueError(
+                f"File '{item.name}' kosong atau belum selesai diunggah. "
+                "Tunggu transfer selesai, lalu tekan Simpan lagi."
+            )
         if spec.key == "transactions":
             orders, frame = parse_upload(data, item.name)
             orders_parts.append(orders)
@@ -1963,10 +1984,6 @@ def parse_uploaded_files(files, spec, on_file=None) -> tuple[pd.DataFrame, pd.Da
     parsed = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     orders = pd.concat(orders_parts, ignore_index=True).drop_duplicates().reset_index(drop=True) if orders_parts else pd.DataFrame()
     return orders, parsed, rows
-
-
-def _uploaded_size(files) -> int:
-    return sum(int(getattr(item, "size", 0) or 0) for item in list(files or []))
 
 
 def _source_status_map(store: LocalDataStore) -> dict[str, str]:
@@ -2036,7 +2053,9 @@ def _process_upload(store, spec, files) -> dict:
             orders, parsed, rows = parse_uploaded_files(files, spec, on_file)
         except Exception as exc:  # noqa: BLE001 - file rusak ditampilkan, app tidak berhenti
             status.update(label="Gagal membaca file", state="error")
-            outcome["message"] = f"File tidak bisa dibaca: {exc}"
+            text = str(exc)
+            # Pesan dari upload_guard sudah lengkap; jangan dobel prefiks "File tidak bisa dibaca".
+            outcome["message"] = text if text.startswith(("Belum ada", "Isi file", "Maksimal", "Total ukuran", "File '")) else f"File tidak bisa dibaca: {exc}"
             return outcome
         outcome["rows"] = rows
         report = validation_report(parsed, spec)
@@ -2071,12 +2090,21 @@ def _process_upload(store, spec, files) -> dict:
             result, keys = _submit_upload(store, spec, files, parsed, orders)
         except Exception as exc:  # noqa: BLE001 - malformed files should be surfaced
             status.update(label="Gagal menyimpan", state="error")
-            outcome["message"] = str(exc)
+            outcome["message"] = f"Gagal menyimpan ke data latih: {exc}"
             return outcome
         bar.progress(1.0, text="Menyalin data latih ke database permanen...")
-        sync_file_vault()
+        try:
+            sync_file_vault()
+        except Exception as exc:  # noqa: BLE001 - simpan lokal sudah berhasil; brankas opsional
+            st.session_state["_vault-error"] = str(exc)
+        vault_warn = st.session_state.get("_vault-error")
         status.update(label=f"Selesai: {total} file diproses dan disimpan", state="complete", expanded=False)
-    outcome.update(level="success", message=result.message, keys=list(keys))
+    message = result.message
+    if vault_warn:
+        outcome["warning"] = (outcome.get("warning") + " · " if outcome.get("warning") else "") + (
+            f"Peringatan brankas: {vault_warn}"
+        )
+    outcome.update(level="success", message=message, keys=list(keys))
     return outcome
 
 
@@ -2190,56 +2218,59 @@ def show_training_uploads(groups=UPLOAD_GROUPS) -> tuple[list[str], str | None]:
         selected_spec = by_key[picked_key]
         st.markdown(f"<div class='side-section'>{html.escape(selected_spec.label)}</div>", unsafe_allow_html=True)
         result_key = f"upload-result-{selected_spec.key}"
-        with st.form(f"upload-form-{selected_spec.key}", clear_on_submit=True, border=False):
-            uploaded = st.file_uploader(
-                selected_spec.label,
-                type=["csv", "xlsx", "xls"],
-                accept_multiple_files=True,
-                key=f"uploader-{selected_spec.key}",
-                label_visibility="collapsed",
-            )
-            st.markdown(
-                "<div class='upload-note'>Tipe file CSV, XLSX, atau XLS. Maksimal 50 lampiran, total 1 GB. "
-                "File dibaca setelah tombol Simpan ditekan. Unggahan baru menambah data latih, tidak menghapus file lama.</div>",
-                unsafe_allow_html=True,
-            )
-            submitted = st.form_submit_button("Simpan", type="primary")
-        if submitted:
-            files = list(uploaded or [])
-            if not files:
-                st.info("Tombol Simpan ditekan tanpa file baru. Data tersimpan yang sudah ada tetap dipakai.")
-            elif len(files) > MAX_FILES:
-                load_error = f"Maksimal {MAX_FILES} file. Yang dipilih {len(files)} file."
-            elif _uploaded_size(files) > MAX_UPLOAD_BYTES:
-                load_error = "Total ukuran file melebihi 1 GB."
-            else:
+        notice_key = f"training-{selected_spec.key}"
+        # Di luar st.form: pilih file memicu rerun → nama file & cek isi terlihat sebelum Simpan
+        # (pola sama margin/target; form+file_uploader di Cloud sering terasa “tidak ada respons”).
+        show_upload_notice(notice_key)
+        round_no = int(st.session_state.get(f"upload-round-{selected_spec.key}", 0))
+        uploaded = st.file_uploader(
+            selected_spec.label,
+            type=["csv", "xlsx", "xls"],
+            accept_multiple_files=True,
+            key=f"uploader-{selected_spec.key}-{round_no}",
+            label_visibility="collapsed",
+        )
+        st.markdown(
+            f"<div class='upload-note'>Tipe file CSV, XLSX, atau XLS. Maksimal {MAX_FILES} lampiran, "
+            f"total {MAX_UPLOAD_LABEL} (batas Streamlit Cloud). Setelah nama file muncul, tekan <b>Simpan</b>. "
+            "Unggahan baru menambah data latih, tidak menghapus file lama.</div>",
+            unsafe_allow_html=True,
+        )
+        files = list(uploaded or [])
+        if not files:
+            st.caption("Pilih file lalu tunggu namanya muncul di kotak unggah. Baru setelah itu tekan Simpan.")
+        else:
+            ok, guard_message = check_upload_batch(files)
+            file_check(ok, guard_message)
+            if ok and st.button("Simpan", type="primary", key=f"upload-save-{selected_spec.key}-{round_no}"):
                 # Selama file diproses, sembunyikan sisa tampilan dari run sebelumnya agar halaman tidak tampil dobel.
                 st.markdown("<style>[data-stale='true']{display:none !important;}</style>", unsafe_allow_html=True)
                 outcome = _process_upload(store, selected_spec, files)
                 st.session_state[result_key] = outcome
                 if outcome["level"] == "success":
+                    mark_upload_done(selected_spec.key)
+                    set_upload_notice(notice_key, True, outcome.get("message") or "File berhasil disimpan.")
                     st.session_state["upload-imported-keys"] = outcome["keys"]
-                    st.session_state["upload-done"] = set(st.session_state.get("upload-done", set())) | {selected_spec.key}
-                    st.rerun()
-                load_error = outcome["message"]
-            if load_error and result_key not in st.session_state:
-                st.error(load_error)
+                    st.session_state[f"upload-round-{selected_spec.key}"] = round_no + 1
+                else:
+                    set_upload_notice(
+                        notice_key,
+                        False,
+                        outcome.get("message") or "Unggahan gagal. Perbaiki file lalu coba lagi.",
+                    )
+                    load_error = outcome.get("message")
+                st.rerun()
         imported_keys = list(st.session_state.pop("upload-imported-keys", []) or [])
         saved = st.session_state.get(result_key)
         if isinstance(saved, dict):
-            if saved.get("level") == "success":
-                st.success(saved.get("message", ""))
-                if can(AUTH_USER.role, "jalankan_analisa"):
-                    st.info("Data tersimpan. Lanjut ke **Langkah 3 · Jalankan analisa** di bawah agar hasil memakai data ini.")
-            elif saved.get("message"):
-                st.error(saved["message"])
+            # Pesan sukses/gagal utama lewat show_upload_notice; di sini detail baris + lanjut analisa.
+            if saved.get("level") == "success" and can(AUTH_USER.role, "jalankan_analisa"):
+                st.info("Data tersimpan. Lanjut ke **Langkah 3 · Jalankan analisa** di bawah agar hasil memakai data ini.")
             if saved.get("warning"):
                 st.warning(saved["warning"])
             if saved.get("rows"):
-                st.caption("File terakhir yang disimpan")
+                st.caption("File terakhir yang diproses")
                 show_table(pd.DataFrame(saved["rows"]))
-        else:
-            st.caption("Pilih file lalu klik Simpan. File dibaca dan disimpan setelah tombol Simpan ditekan.")
     return imported_keys, load_error
 
 

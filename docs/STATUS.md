@@ -1,5 +1,12 @@
 # Status terbaru aplikasi
 
+Diperbarui: 29 November 2026 (Upload data: umpan balik sukses/gagal jelas).
+
+- **Upload data latih:** `file_uploader` keluar dari `st.form` (pola sama margin/target) agar pilih file memicu rerun — nama file & cek isi terlihat sebelum Simpan; bukan “klik unggah lalu diam”.
+- Pesan sukses/gagal persisten lewat `set_upload_notice` / `show_upload_notice`; file kosong / belum selesai transfer browser ditolak dengan teks jelas.
+- Batas ukuran diselaraskan ke **200 MB** (`.streamlit/config.toml maxUploadSize`); teks UI tidak lagi bilang 1 GB.
+- Brankas: file >200 MB/file yang dilewati `FileVault.push` dicatat di `last_skipped_large` dan ditampilkan sebagai peringatan (bukan diam).
+
 Diperbarui: 28 November 2026 (Backlog P0/P1 Ads OS: TAM-1 Modal Harian + CTR + Dual ROAS + pace UX).
 
 - **TAM-1 Pantau budget/spend:** Budget di Shopee = override manual Modal Harian → kolom laporan (bila ada) → snapshot saat simpan — bukan rata-rata biaya. Form **Modal Harian Seller Center** di Pantau. Spend harian: kunci tanpa deret all-iklan tidak lagi memakai delta MTD yang menumpuk; unggah 1 hari / MTD H−1.
