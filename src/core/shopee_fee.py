@@ -371,6 +371,14 @@ def row_inputs(r, *, programs: dict, order_fee: float, fallback_kotor_pct: float
     return inp, kotor, sumber, known
 
 
+def _finite(value: object) -> float:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if number == number and number > 0 else 0.0
+
+
 def portfolio(rows: pd.DataFrame, *, programs: dict, order_fee: float, fallback_kotor_pct: float = float("nan"),
               acuan_pct: float | None = None, affiliate_on: bool = False) -> pd.DataFrame:
     """Margin bersih per SKU. rows: sku, nama, kategori, harga, diskon_unit, voucher_unit, admin_pct, affiliate_pct, iklan_unit, roas,
@@ -392,7 +400,9 @@ def portfolio(rows: pd.DataFrame, *, programs: dict, order_fee: float, fallback_
             "kotor_pct": kotor if known else np.nan, "sumber": sumber, "shopee_pct": shopee_fees(inp) / base * 100 if base else np.nan,
             "iklan_unit": float(r.iklan_unit or 0), "iklan_pct": float(r.iklan_unit or 0) / base * 100 if base else np.nan, "roas": r.roas,
             "affiliate_pct": float(r.affiliate_pct or 0), "total_pct": cost_pct(inp), "bersih_unit": value, "bersih_pct": pct,
-            "bersih_30": value * float(r.qty_30 or 0) if known else np.nan, "_inp": inp,
+            "bersih_30": value * float(r.qty_30 or 0) if known else np.nan,
+            "pred_qty_30": _finite(getattr(r, "pred_qty_30", 0)),
+            "_inp": inp,
         })
     frame = pd.DataFrame(out)
     if frame.empty:

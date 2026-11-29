@@ -63,6 +63,13 @@ def test_portfolio_status_and_priority():
     assert filled.loc[filled["sku"] == "E", "sumber"].iloc[0] == "Rata-rata toko"
 
 
+def test_portfolio_keeps_forecast_qty():
+    rows = pd.DataFrame([_row("A", 0, 10, 45.0, pred_qty_30=18)])
+    out = fee.portfolio(rows, programs=fee.DEFAULT_PROGRAMS, order_fee=1250, fallback_kotor_pct=40.0)
+    assert out.iloc[0]["pred_qty_30"] == 18
+    assert out["sku"].tolist()[0] == "A"
+
+
 def test_modal_stays_fixed_when_price_changes():
     inp = fee.Inputs(harga=100_000, admin_pct=10, programs={}, order_fee=0, pajak_share=0.1, hpp=60_000)
     assert round(fee.kotor_pct(inp), 6) == 30.0

@@ -26,6 +26,14 @@ STOCK_BG = "#fff7ed"
 DEFAULT_NOTE = "memakai asumsi default"
 
 
+def forecast_link_text() -> str:
+    """Kalimat model produksi dari analisa yang sedang terbuka."""
+    from src.core.forecast_link import shared_forecast_sentence
+
+    analysis = st.session_state.get("analysis") or {}
+    return shared_forecast_sentence(analysis.get("eval"), str(analysis.get("period") or "bulan"))
+
+
 def fmt_num(value: object, decimals: int = 0) -> str:
     return angka(value) if decimals == 0 else desimal(value, decimals)
 

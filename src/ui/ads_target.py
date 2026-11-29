@@ -74,8 +74,11 @@ def _show_push_top_n(selection: pd.DataFrame, *, top_n: int = 8) -> None:
             f"Chip: <code>{html.escape(A.BUDGET_DEGRADE_WARN)}</code>.",
             "#b45309",
         )
+    from src.ui.common import forecast_link_text
+
     st.caption("Push skor 0–100 (gap · ROAS vs BEP aman · margin · stok · bonus belum occupied · penalti CTR hanya jika kolom CTR ada). "
-               "% gap tertutup = estimasi derived dari prediksi/stok vs kekurangan harian. Jalur eksekusi utama tetap unduhan Seller Center.")
+               "% gap tertutup = estimasi derived dari prediksi/stok vs kekurangan harian. Jalur eksekusi utama tetap unduhan Seller Center. "
+               + forecast_link_text())
     c1, c2 = st.columns(2)
     kinds = {"Push skor": "dec", "% gap tertutup": "pct", "ROAS 2 bulan": "dec", "Prediksi omzet/hari": "money", "Stok": "count"}
     col_cfg = {

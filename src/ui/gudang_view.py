@@ -147,14 +147,15 @@ def cached_view(features, table: pd.DataFrame | None, orders: pd.DataFrame | Non
         orders = st.session_state.get("_gudang_orders")
     else:
         st.session_state["_gudang_orders"] = orders
+    stock, names, pred, price = _table_maps(table)
+    pred_token = round(float(sum(pred.values())), 4) if pred else 0.0
     stamp = (
         gudang.snapshot_stamp(snap), len(repl), _latest_run_id(features), 0 if table is None else len(table), len(locations),
-        0 if denah is None else len(denah["cells"]), 0 if orders is None else len(orders),
+        0 if denah is None else len(denah["cells"]), 0 if orders is None else len(orders), pred_token,
     )
     cache = st.session_state.get("_gudang_view")
     if cache and cache[0] == stamp:
         return cache[1]
-    stock, names, pred, price = _table_maps(table)
     pred_source = "analisa yang sedang dibuka" if pred else ""
     if not pred:
         # Setting dibuka tanpa analisa: pakai prediksi dari analisa terakhir yang tersimpan.
@@ -794,7 +795,9 @@ def _omzet_note(view: dict) -> None:
     bits = [f"QTY bersih & Sales produk bersih 30 hari s.d. {end:%d/%m/%Y} (tanpa batal & Belum Bayar, dikurangi retur); tren = dibanding 30 hari sebelumnya."
             if end else "Data penjualan belum termuat, kolom sales kosong."]
     if view.get("has_pred"):
-        bits.append(f"Prediksi 30 hari dari {view.get('pred_source') or 'analisa terakhir'}.")
+        from src.ui.common import forecast_link_text
+
+        bits.append(f"Prediksi 30 hari dari {view.get('pred_source') or 'analisa terakhir'}. {forecast_link_text()}")
     else:
         bits.append("Prediksi belum ada: jalankan analisa sekali agar prediksi tersimpan.")
     st.markdown(f"<div class='field-hint'>{' '.join(bits)}</div>", unsafe_allow_html=True)

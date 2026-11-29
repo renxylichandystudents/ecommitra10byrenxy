@@ -9396,6 +9396,7 @@ with PAGE_ROOT.container(key="page-root"):
             "demand_outcome": outcome,
             "ensemble_weights": outcome.weights if outcome is not None else None,
             "eval": getattr(outcome, "eval_records", {}) if outcome is not None else {},
+            "ensemble_error": st.session_state.get("ensemble-error"),
             "comparison": comparison,
             "period": period,
             "metric": sidebar_metric,
@@ -9448,6 +9449,9 @@ with PAGE_ROOT.container(key="page-root"):
         st.warning("Periode prediksi, parameter, atau data latih berubah. Klik **Jalankan analisa** untuk menghitung ulang.")
 
     stored = st.session_state["analysis"]
+    if stored.get("ensemble_error"):
+        st.warning("Model tambahan tidak ikut dihitung, jadi prediksi yang dipakai iklan, flash sale, dan gudang masih Level terkini. "
+                   + str(stored["ensemble_error"]))
     orders_all = stored.get("orders_all", orders)
     TODAY_FACTOR[0] = _today_factor(orders_all, today)
     params = current_params()

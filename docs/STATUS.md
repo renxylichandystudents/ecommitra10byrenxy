@@ -1,5 +1,13 @@
 # Status terbaru aplikasi
 
+Diperbarui: 29 November 2026 (Prediksi yang sama dipakai iklan, flash sale, gudang, dan kalkulator).
+
+- Prediksi qty harian dari model produksi (uji walk-forward, termasuk NLinear, DLinear, SparseTSF, CycleNet, dan FITS bila menang) tertulis di Iklan, Flash sale, Gudang, dan Kalkulator.
+- Kalkulator menampilkan **Prediksi QTY 30 hari** dan dampak marginnya. Urutan prioritas perbaikan tetap dari kerugian periode aktual. Rumus ongkir dan safety stock tidak diubah.
+- Gudang menghitung ulang bila angka prediksi berubah, bukan hanya bila jumlah baris tabel sama.
+- Bila model tambahan gagal, halaman hasil analisa memberi peringatan bahwa prediksi masih Level terkini.
+- SEO nama & deskripsi tetap TF-IDF; metode itu sekarang tertulis di halaman, bukan hanya di tooltip.
+
 Diperbarui: 29 November 2026 (Katalog algoritma 2020–2026: lima model permintaan ikut diukur).
 
 - Dari 950 entri katalog, yang dipasang: **NLinear, DLinear, SparseTSF, CycleNet, FITS** (NumPy). Mereka diukur WAPE/MAPE/RMSE pada walk-forward yang sama dengan Level terkini, MA28, exponential smoothing, XGBoost, LightGBM, dan Prophet.

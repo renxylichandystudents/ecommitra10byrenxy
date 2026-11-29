@@ -239,6 +239,9 @@ def _portfolio_rows(features, table: pd.DataFrame, data, orders: pd.DataFrame | 
     aff = _affiliate(features)
     aff_by_code = dict(zip(aff.get("product_code", []), aff.get("komisi_pct", []))) if not aff.empty else {}
     codes = st.session_state.get("_sku_product_code") or {}
+    pred_map = {}
+    if isinstance(table, pd.DataFrame) and "pred_harian" in table.columns and "sku" in table.columns:
+        pred_map = table.assign(sku=table["sku"].astype(str)).groupby("sku")["pred_harian"].sum().mul(30).to_dict()
     roas_map = {}
     if isinstance(table, pd.DataFrame) and {"biaya_iklan", "omzet_iklan"} <= set(table.columns):
         ads = table.assign(sku=table["sku"].astype(str)).groupby("sku")[["biaya_iklan", "omzet_iklan"]].sum()
@@ -253,7 +256,8 @@ def _portfolio_rows(features, table: pd.DataFrame, data, orders: pd.DataFrame | 
             "harga": harga, "diskon_unit": 0.0, "voucher_unit": float(r["voucher"]) / float(r["qty"]) if r["qty"] else 0.0,
             "admin_pct": admin, "affiliate_pct": float(aff_by_code.get(codes.get(sku, ""), 0.0) or 0.0),
             "iklan_unit": float(data.ad_per_unit.get(sku, 0.0) or 0.0), "roas": roas_map.get(sku, np.nan),
-            "qty_30": float(r["qty"]), "omzet_30": float(r["omzet"]), "ukuran_khusus": _is_big(name),
+            "qty_30": float(r["qty"]), "omzet_30": float(r["omzet"]), "pred_qty_30": float(pred_map.get(str(sku), 0.0) or 0.0),
+            "ukuran_khusus": _is_big(name),
             "pertama": r["pertama"], "terakhir": r["terakhir"],
             **_margin_cols(md, sku, harga - (float(r["voucher"]) / float(r["qty"]) if r["qty"] else 0.0)),
         })
@@ -638,7 +642,7 @@ def _suggestions(prices: pd.DataFrame | None, skus: pd.Series, actual: pd.Series
 PRIORITY_GROUPS = {
     "Produk": ("Prioritas", "Status", "SKU", "Nama"),
     "Tindakan": ("Yang perlu dikerjakan",),
-    "Aktual periode terpilih (bersih)": ("Sales produk bersih", "QTY bersih", "Harga akhir", "Margin kotor", "Potongan Shopee", "Iklan", "Komisi affiliate",
+    "Aktual periode terpilih (bersih)": ("Sales produk bersih", "QTY bersih", "Prediksi QTY 30 hari", "Harga akhir", "Margin kotor", "Potongan Shopee", "Iklan", "Komisi affiliate",
                                          "ROAS", "Margin bersih", "Margin bersih/unit", "Margin bersih periode", "Rugi / kurang periode"),
     "Usulan harga untuk MD": SUGGEST_COLUMNS,
     "Keterangan": ("Sumber margin", "Kategori Shopee"),
@@ -689,7 +693,7 @@ def _priority_table(port: pd.DataFrame, period_label: str = "30 hari terakhir", 
             "⚪ Tanpa data = tidak ada di file margin.\n"
             "- **Urutan**: Rugi dari kerugian Rp terbesar → Rendah dari selisih Rp terbesar ke batas (sales produk bersih × selisih %) → Tinggi dari sales produk bersih terbesar.\n"
             "- **Sales produk bersih & QTY bersih**: transaksi periode terpilih selain batal & Belum Bayar, dikurangi retur (istilah sama dengan tabel Data/Prediksi). "
-            "Semua margin dihitung dari angka bersih ini.\n"
+            "Semua margin dihitung dari angka bersih ini. **Prediksi QTY 30 hari** berasal dari model produksi yang sama dengan stok dan iklan; urutan prioritas tetap dari kerugian periode aktual.\n"
             "- **Yang perlu dikerjakan**: tuas yang bisa dikendalikan tim — iklan (ROAS minimal), komisi affiliate, program opsional, diskon/voucher, lalu harga.\n"
             "- **Usulan harga untuk MD** (setelah kolom Harga akhir = aktual): **Harga beli / modal** (file MD, belum PPN; selain itu file margin) → "
             "**Promo disarankan** (selalu ada, min. 5% maks. 30%: kebiasaan promo transaksi SKU itu bila ≥ 20% transaksi berpromo, selain itu ruang margin sehat) → "
@@ -708,6 +712,7 @@ def _priority_table(port: pd.DataFrame, period_label: str = "30 hari terakhir", 
     frame = pd.DataFrame({
         "Prioritas": range(1, len(view) + 1), "Status": view["status"].map(STATUS_ICON), "SKU": view["sku"], "Nama": view["nama"],
         "Yang perlu dikerjakan": view["perbaikan"], "Sales produk bersih": view["omzet_30"], "QTY bersih": view["qty_30"],
+        "Prediksi QTY 30 hari": view["pred_qty_30"] if "pred_qty_30" in view.columns else 0,
         "Margin kotor": view["kotor_pct"], "Potongan Shopee": view["shopee_pct"], "Iklan": view["iklan_pct"], "Margin bersih": view["bersih_pct"],
         "Margin bersih/unit": view["bersih_unit"], "Margin bersih periode": view["bersih_30"],
         "Rugi / kurang periode": np.where(view["status"] == "Rugi", view["rugi_30"], view["selisih_30"]),
@@ -727,13 +732,14 @@ def _priority_table(port: pd.DataFrame, period_label: str = "30 hari terakhir", 
     total.update({"Status": "Total", "SKU": f"{fmt_num(len(frame))} SKU", "Nama": "", "Yang perlu dikerjakan": "", "Sumber margin": "", "Kategori Shopee": "",
                   "Catatan harga": (f"{fmt_num(int(unit_after.notna().sum()))} SKU berusulan: bila harga & promo usulan dipakai dengan qty periode ini, "
                                     f"profit {fmt_idr(after_qty)} (aktual SKU yang sama {fmt_idr(same)})") if pd.notna(after_qty) else "",
-                  "Sales produk bersih": omzet, "QTY bersih": frame["QTY bersih"].sum(), "Margin bersih periode": bersih,
+                  "Sales produk bersih": omzet, "QTY bersih": frame["QTY bersih"].sum(),
+                  "Prediksi QTY 30 hari": frame["Prediksi QTY 30 hari"].sum(), "Margin bersih periode": bersih,
                   "Margin bersih": (bersih / frame.loc[frame["Margin bersih periode"].notna(), "Sales produk bersih"].sum() * 100) if pd.notna(bersih) else np.nan,
                   "Rugi / kurang periode": frame["Rugi / kurang periode"].sum()})
     full = pd.concat([pd.DataFrame([total]), frame], ignore_index=True)
     kinds = {"Sales produk bersih": "money", "Margin bersih/unit": "money", "Margin bersih periode": "money", "Rugi / kurang periode": "money", "Harga akhir": "money",
              "Margin kotor": "pct", "Potongan Shopee": "pct", "Iklan": "pct", "Margin bersih": "pct", "Komisi affiliate": "pct", "ROAS": "dec",
-             "QTY bersih": "count", "Prioritas": "count",
+             "QTY bersih": "count", "Prediksi QTY 30 hari": "count", "Prioritas": "count",
              "Harga beli / modal": "money", "Harga jual disarankan": "money", "Harga setelah promo": "money", "Harga nett (setelah semua biaya)": "money",
              "Profit/unit setelah promo": "money", "Perubahan harga bayar vs aktual": "pct", "Promo disarankan": "pct", "Margin setelah promo": "pct"}
     if bridge and bridge.get("sales_produk") and not status_pick and not query:
@@ -1374,6 +1380,11 @@ def _simulation(features, table, data, rows, port, fees, programs, order_fee, ac
                      order_fee=order_fee, affiliate_pct=aff_pct, affiliate_on=aff_on, iklan=iklan, ukuran_khusus=big,
                      hpp=modal, pajak_share=tax if known else 0.0)
     value, pct = fee.margin(inp)
+    pred30 = _prediction_30(table, features, str(sku))
+    if pred30 and pred30 > 0 and np.isfinite(value):
+        from src.ui.common import forecast_link_text
+
+        st.caption(f"Prediksi 30 hari {fmt_num(pred30)} unit → margin bersih ±{fmt_idr(value * pred30)} bila margin per unit tetap. {forecast_link_text()}")
     base = inp.harga_akhir
     target = acuan if np.isfinite(acuan) else 0.0
     aff_rp = base * aff_pct / 100 if aff_on else 0.0

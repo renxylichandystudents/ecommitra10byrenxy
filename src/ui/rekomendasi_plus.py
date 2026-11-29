@@ -312,8 +312,11 @@ def show_flash_sale(table: pd.DataFrame, *, data: FeatureData, today: date, orde
     if table is None or table.empty:
         st.write("Jalankan analisa terlebih dahulu.")
         return
+    from src.ui.common import forecast_link_text
+
     st.caption("Jadwal flash sale toko Shopee yang tetap jalan walau stok terbatas: tiap SKU diberi sumber stok yang memungkinkan "
-               "(stok toko → transfer DC → kuota kecil). Simpan sebagai campaign agar jadwal terkunci; tiap hari dicek ulang dengan stok terbaru.")
+               "(stok toko → transfer DC → kuota kecil). Kuota pendorong memakai prediksi harian yang sama dengan stok. "
+               + forecast_link_text())
     cmp.flash_message("flash")
     mode, cur = cmp.panel("flash", features=features, today=today, can_edit=can_edit, username=username, describe=_flash_describe)
     try:

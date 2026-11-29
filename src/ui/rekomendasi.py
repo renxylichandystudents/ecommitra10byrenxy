@@ -208,8 +208,9 @@ def _names_tab(table: pd.DataFrame, frames, params: dict, features=None) -> pd.D
     similar = int((recs.get("Kemiripan deskripsi", pd.Series(dtype=float)) > 60).sum())
     st.caption(
         f"Dinilai semua {fmt_num(len(recs))} produk aktif ({fmt_num(n_sku)} SKU varian) dari unggahan stok terakhir · "
-        f"{fmt_num(ranked)} produk kita masuk daftar peringkat kompetitor · {fmt_num(similar)} deskripsi masih mirip produk lain (>60%).",
-        help=f"Metode: {note}. Nama & deskripsi Shopee melekat pada produk, jadi varian (SKU) satu produk dinilai sekali.",
+        f"{fmt_num(ranked)} produk kita masuk daftar peringkat kompetitor · {fmt_num(similar)} deskripsi masih mirip produk lain (>60%). "
+        f"Metode kemiripan: {note} (model bahasa besar tidak dipasang karena tidak muat di server).",
+        help="Nama & deskripsi Shopee melekat pada produk, jadi varian (SKU) satu produk dinilai sekali.",
     )
     if "perubahan" in recs.columns and recs["tanggal_lalu"].notna().any():
         last = pd.to_datetime(recs["tanggal_lalu"]).max()

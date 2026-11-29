@@ -20,12 +20,27 @@ from src.core.catalog_models import (
     forecast_sparse_tsf,
 )
 from src.core.ensemble import DemandMatrix, model_forecasts
+from src.core.forecast_link import production_model_label, shared_forecast_sentence
 
 
 def _matrix(values: np.ndarray, start: str = "2026-01-05") -> DemandMatrix:
     dates = pd.date_range(start, periods=values.shape[1], freq="D")
     keys = [f"SKU{i:03d}" for i in range(values.shape[0])]
     return DemandMatrix(keys, dates, values.astype(float))
+
+
+class ForecastLinkTests(unittest.TestCase):
+    def test_names_the_production_model(self) -> None:
+        records = {
+            "bulan": {
+                "model_produksi": "nlinear",
+                "models": {"nlinear": {"label": "NLinear"}},
+                "luar_sampel": {"models": {"nlinear": {"label": "NLinear"}}},
+            }
+        }
+        self.assertEqual(production_model_label(records, "bulan"), "NLinear")
+        self.assertIn("NLinear", shared_forecast_sentence(records, "bulan"))
+        self.assertEqual(production_model_label({}, "bulan"), "")
 
 
 class CatalogModelTests(unittest.TestCase):
