@@ -153,8 +153,14 @@ class FileVault:
         return restored
 
     def push(self) -> int:
-        """Simpan file baru/berubah ke database dan hapus yang sudah dihapus di disk. Hasil: jumlah perubahan."""
+        """Simpan file baru/berubah ke database dan hapus yang sudah dihapus di disk. Hasil: jumlah perubahan.
+
+        File > MAX_FILE_BYTES dilewati (tidak dikirim). Daftar kunci yang dilewati ada di
+        `last_skipped_large` agar UI bisa memberi peringatan, bukan diam.
+        """
         changes = 0
+        skipped: list[str] = []
+        self.last_skipped_large = skipped
         if self.read_only:
             return changes
         with self._lock:
@@ -167,7 +173,10 @@ class FileVault:
                 except OSError:
                     continue
                 stamp = (info.st_size, info.st_mtime_ns)
-                if self._seen.get(key) == stamp or info.st_size > MAX_FILE_BYTES:
+                if self._seen.get(key) == stamp:
+                    continue
+                if info.st_size > MAX_FILE_BYTES:
+                    skipped.append(key)
                     continue
                 pending.append((key, path, stamp))
             gone = [key for key in self._seen if key not in files]
