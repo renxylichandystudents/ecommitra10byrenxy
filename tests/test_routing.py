@@ -4,9 +4,12 @@ from src.ui.routing import (
     FEATURE_ID,
     PAGE_HOME,
     PAGE_INPUT,
+    PAGE_PASSWORD,
     PAGE_RESULT,
+    PAGE_SETTING,
     PAGE_USERS,
     route_from_state,
+    skips_result_autoload,
     sync_route,
 )
 
@@ -14,6 +17,14 @@ SHEETS = ["Ringkasan", "Prediksi", "Rekomendasi", "Evaluasi model"]
 
 
 class RoutingTests(unittest.TestCase):
+    def test_upload_and_home_skip_result_autoload(self):
+        self.assertTrue(skips_result_autoload(PAGE_HOME))
+        self.assertTrue(skips_result_autoload(PAGE_INPUT))
+        self.assertTrue(skips_result_autoload(PAGE_USERS))
+        self.assertTrue(skips_result_autoload(PAGE_PASSWORD))
+        self.assertFalse(skips_result_autoload(PAGE_RESULT))
+        self.assertFalse(skips_result_autoload(PAGE_SETTING))
+
     def test_route_from_state(self):
         self.assertEqual(route_from_state({}, SHEETS), (PAGE_HOME, ""))
         state = {"active-feature": FEATURE_ID, "editing-input": True}

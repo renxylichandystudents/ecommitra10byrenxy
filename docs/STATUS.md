@@ -1,5 +1,12 @@
 # Status terbaru aplikasi
 
+Diperbarui: 29 November 2026 (Upload data tidak lagi diam / nunggu kerja berat).
+
+- Pilih file dan Simpan di **Upload data** hanya mengulang kotak unggah (`st.fragment`): spinner “Memeriksa file…”, lalu status proses, lalu pesan sukses/gagal. Tidak menunggu brankas, hash seluruh transaksi, atau bongkar pickle bulan.
+- Brankas (`push` dan ringkasan ukuran) jalan di latar. Pulihkan disk saat proses baru tetap ada, dengan spinner.
+- Beranda dan Upload data tidak membuka file hasil analisa. Hash isi data latih dan tanggal pesanan terakhir tidak menahan klik.
+- Impor sklearn / pipeline / tabel keputusan ditunda sampai hasil analisa atau Setting. Rumus prediksi dan safety stock tidak diubah.
+
 Diperbarui: 29 November 2026 (Upload data: umpan balik sukses/gagal jelas).
 
 - **Upload data latih:** `file_uploader` keluar dari `st.form` (pola sama margin/target) agar pilih file memicu rerun — nama file & cek isi terlihat sebelum Simpan; bukan “klik unggah lalu diam”.

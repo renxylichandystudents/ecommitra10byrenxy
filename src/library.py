@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import zlib
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -86,6 +86,44 @@ def bundle_stamp(keys: list[str]) -> tuple[float, ...]:
     # Cache Streamlit dipakai bersama semua pengunjung; folder pengguna ikut jadi kunci.
     stamps.append(float(zlib.crc32(str(LIBRARY_DIR).encode("utf-8"))))
     return tuple(stamps)
+
+
+def catalog_order_until(key: str | None = None) -> date | None:
+    """Tanggal pesanan terakhir di katalog (tanpa membuka pickle bulan).
+
+    `key` mengunci satu bulan. Tanpa key, tanggal terbesar di semua bulan yang sudah tercatat.
+    """
+    months = _read_catalog().get("months", {})
+    rows = [months.get(key, {})] if key else list(months.values())
+    latest: date | None = None
+    for info in rows:
+        if not isinstance(info, dict):
+            continue
+        raw = str(info.get("order_until") or "")[:10]
+        if len(raw) < 10:
+            continue
+        try:
+            day = date.fromisoformat(raw)
+        except ValueError:
+            continue
+        if latest is None or day > latest:
+            latest = day
+    return latest
+
+
+def remember_order_until(key: str, day: date | None) -> None:
+    """Catat tanggal pesanan terakhir satu bulan agar Beranda tidak unpack pickle lagi."""
+    if day is None:
+        return
+    catalog = _read_catalog()
+    month = catalog.get("months", {}).get(key)
+    if not isinstance(month, dict):
+        return
+    iso = day.isoformat()
+    if month.get("order_until") == iso:
+        return
+    month["order_until"] = iso
+    _write_catalog(catalog)
 
 
 def list_months() -> list[dict]:
@@ -378,6 +416,11 @@ def store_upload(source: pd.DataFrame, orders: pd.DataFrame, filenames: list[str
             previous_source = previous_bundle["source"]
         rows_now = int(len(source_part))
         orders_now = _order_count(source_part)
+        until = ""
+        if isinstance(order_part, pd.DataFrame) and not order_part.empty and "order_time" in order_part.columns:
+            stamp_dt = pd.to_datetime(order_part["order_time"], errors="coerce").max()
+            if pd.notna(stamp_dt):
+                until = stamp_dt.date().isoformat()
         label = month_label(key)
         change, changed = _change_note(label, previous_source, source_part)
         if changed:
@@ -388,6 +431,7 @@ def store_upload(source: pd.DataFrame, orders: pd.DataFrame, filenames: list[str
                 "orders": orders_now,
                 "files": list(filenames),
                 "updated_at": now,
+                "order_until": until,
             }
         catalog["history"].insert(
             0,

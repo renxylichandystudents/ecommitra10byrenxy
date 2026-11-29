@@ -16,11 +16,18 @@ PAGE_USERS = "kelola-user"
 PAGE_PASSWORD = "ubah-password"
 PAGE_SETTING = "setting"
 PAGES = (PAGE_HOME, PAGE_INPUT, PAGE_RESULT, PAGE_USERS, PAGE_PASSWORD, PAGE_SETTING)
+# Halaman ini tidak boleh membuka file hasil analisa (pickle besar) sebelum UI tampil.
+LIGHT_PAGES = frozenset({PAGE_HOME, PAGE_INPUT, PAGE_USERS, PAGE_PASSWORD})
 SUB_TAB = "rekomendasi"
 SUB_KEY = "rek-sub"
 SETTING_KEY = "setting-slug"
 AUTH_PAGES = {PAGE_USERS: "users", PAGE_PASSWORD: "password"}
 LAST_ROUTE = "_route"
+
+
+def skips_result_autoload(page: str) -> bool:
+    """Beranda, Upload data, dan halaman akun tidak memuat hasil analisa ke sesi."""
+    return page in LIGHT_PAGES
 
 
 def slug(name: str) -> str:
