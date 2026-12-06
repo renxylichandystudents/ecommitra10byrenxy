@@ -788,7 +788,7 @@ def _rank_catalog(table: pd.DataFrame) -> pd.DataFrame:
 TIER_COLOR = {"Sudah Top 10": "#1d4ed8", "Dekat": "#15803d", "Menengah": "#b45309", "Jauh": "#dc2626"}
 
 
-RANK_VIEWS = (("rekap", "Rekap KPI ranking"), ("peluang", "Peluang Top 10 per produk"), ("unggah", "Unggah & periode"))
+RANK_VIEWS = (("rekap", "Rekap KPI ranking"), ("peluang", "Peluang Top 10 per produk"), ("tren", "Tren pasar & SEO"), ("unggah", "Unggah & periode"))
 
 
 def show_ranking(table: pd.DataFrame, *, features, frames, username: str, can_edit: bool) -> None:
@@ -802,10 +802,13 @@ def show_ranking(table: pd.DataFrame, *, features, frames, username: str, can_ed
     if clicked and clicked != view:
         st.session_state["rk-view"] = clicked
         st.rerun()
+    catalog = _rank_catalog(table) if table is not None and not table.empty and "product_name" in table.columns else None
     if view == "rekap":
         rku.show_recap(features, frames=frames)
     elif view == "unggah":
-        rku.show_upload(features, frames=frames, username=username, can_edit=can_edit)
+        rku.show_upload(features, frames=frames, username=username, can_edit=can_edit, catalog=catalog)
+    elif view == "tren":
+        rku.show_market(rku.load_all(features), catalog=catalog, key_prefix="rk-tren")
     else:
         _ranking_opportunity(table, features=features, frames=frames)
         with st.expander("Data lain: Brand Portal & skor kesiapan listing"):

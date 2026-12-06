@@ -1,5 +1,12 @@
 # Status terbaru aplikasi
 
+Diperbarui: 6 Desember 2026 (Papan ranking pasar: peringkat Mitra10, saran SEO, dan sambungan ke prediksi terlaris).
+
+- Rekomendasi › Ranking kategori membaca ekspor papan pasar (kolom Time, Tipe, Kategori, Sub Kategori, blok My Top3 di luar Top 20). Tab **Tren pasar & SEO** menampilkan peringkat Mitra10 per bulan, jenis yang menang, dan usulan judul dari kata yang dipakai banyak toko di Top 10.
+- Usulan judul tidak menempel merek pesaing atau kata yang berlawanan dengan produk (kasur pada kloset, listrik pada pemanas gas). Prediksi qty tidak diubah; tabel prediksi hanya menyandingkan status Sejalan / Tertinggal / Jenis lagi naik / Belum terlihat.
+- File papan pasar yang terunggah di menu Data produk kompetitor ditolak, dengan arahan ke Ranking kategori, supaya unggahan data latih tidak memproses ribuan baris ranking sebagai katalog kompetitor.
+- Rumus prediksi dan safety stock tidak diubah. `fileWatcherType` tetap `none`. Kotak unggah data latih tetap di dalam fragment.
+
 Diperbarui: 29 November 2026 (Prediksi yang sama dipakai iklan, flash sale, gudang, dan kalkulator).
 
 - Prediksi qty harian dari model produksi (uji walk-forward, termasuk NLinear, DLinear, SparseTSF, CycleNet, dan FITS bila menang) tertulis di Iklan, Flash sale, Gudang, dan Kalkulator.
