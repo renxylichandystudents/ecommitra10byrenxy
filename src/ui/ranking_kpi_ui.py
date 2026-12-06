@@ -4,6 +4,7 @@ kategori Home & Living dan Elektronik, serta data periode untuk analisa peluang 
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime
 
 import pandas as pd
@@ -333,7 +334,112 @@ def _save_block(features, rows: pd.DataFrame, mapping: pd.DataFrame, pid: str, *
         st.rerun()
 
 
-def show_upload(features, *, frames, username: str, can_edit: bool) -> None:
+def show_market(rows: pd.DataFrame | None, *, catalog: pd.DataFrame | None = None, key_prefix: str = "rk-market") -> None:
+    """Peringkat Mitra10, jenis yang menang, saran judul, dan sambungan ke prediksi terlaris."""
+    from src.core import market_rank as M
+
+    if rows is None or rows.empty:
+        st.info("Belum ada papan ranking. Unggah file ekspor (kolom Ranking, Products Name, Shop Name, Tipe, Kategori, Time, "
+                "Sub Kategori) di **Unggah & periode**, lalu simpan.")
+        return
+    bases = [b for b in K.BASES if b in set(rows["dasar"].fillna("").astype(str))]
+    if not bases:
+        bases = [K.ANY_BASIS]
+    dasar = st.selectbox("Dasar ranking", bases, index=0 if "Sales" not in bases else bases.index("Sales"), key=f"{key_prefix}-dasar")
+    board = M.mitra_board(rows, dasar=dasar, months_only=True)
+    latest_id = M.latest_month(rows)
+    latest_label = K.period_label(latest_id) if latest_id else "–"
+    latest = board.loc[board["_id"] == latest_id] if not board.empty and latest_id else board.iloc[0:0]
+    top10 = int(latest["Di Top 10"].sum()) if not latest.empty else 0
+    top20 = int(latest["Di Top 20"].sum()) if not latest.empty else 0
+    missing = int(latest["Peringkat Mitra"].isna().sum()) if not latest.empty else 0
+    k = st.columns(4)
+    card(k[0], "Bulan terakhir", latest_label, hint="Tahun diisi dari tahun berjalan bila file hanya menulis nama bulan")
+    card(k[1], "Mitra10 di Top 10", fmt_num(top10), hint=f"{fmt_num(len(latest))} kategori pada dasar {dasar}")
+    card(k[2], "Mitra10 di Top 20", fmt_num(top20), hint="termasuk yang sudah Top 10")
+    card(k[3], "Belum muncul", fmt_num(missing), hint="kategori bulan ini tanpa produk Mitra10")
+    st.caption("Peringkat kosong di awal daftar (sering peringkat 1–3) diisi dari urutan baris. Angka yang tertulis di file tetap dipakai, "
+               "termasuk produk di bawah blok My Top3 Products Outside The Top20. Home & Living secara keseluruhan sering diisi kasur dan "
+               "sabun, bukan bahan bangunan; baca juga subkategori kloset, pemanas air, dan pintu.")
+    suspects = M.suspect_lists(rows)
+    if suspects:
+        st.warning("Beberapa daftar judulnya tidak cocok dengan nama kategorinya, jadi peringkat kategori itu jangan dipakai apa adanya: "
+                   + "; ".join(suspects[:4]) + ("…" if len(suspects) > 4 else ""))
+
+    st.markdown(f"**Peringkat Mitra10 per kategori · {html.escape(latest_label)}**")
+    view = latest.drop(columns=["_id", "Kategori"], errors="ignore")
+    show_table(
+        view,
+        kinds={"Peringkat Mitra": "count", "Jumlah produk Mitra": "count"},
+        column_config={
+            "Produk Mitra": st.column_config.TextColumn(width="large"),
+            "Produk peringkat 1": st.column_config.TextColumn(width="large"),
+            "Kategori tampilan": st.column_config.TextColumn("Kategori", width="medium"),
+        },
+    )
+    with st.expander("Semua bulan"):
+        history = board.drop(columns=["Kategori"]).rename(columns={"Kategori tampilan": "Kategori"})
+        show_table(history.drop(columns=["_id"], errors="ignore"), kinds={"Peringkat Mitra": "count", "Jumlah produk Mitra": "count"},
+                   column_config={"Produk Mitra": st.column_config.TextColumn(width="large"), "Produk peringkat 1": st.column_config.TextColumn(width="large")})
+
+    st.markdown("**Jenis produk yang menang di bulan terakhir**")
+    winners = M.winning_types(rows, dasar=dasar)
+    show_table(
+        winners.drop(columns=["Kategori"]).rename(columns={"Kategori tampilan": "Kategori"}),
+        kinds={"Peringkat Mitra": "count"},
+        column_config={"Produk peringkat 1": st.column_config.TextColumn(width="large"), "Produk Mitra": st.column_config.TextColumn(width="medium"),
+                       "Kata di Top 10": st.column_config.TextColumn(width="medium")},
+    )
+
+    st.markdown("**Saran judul SEO · dari judul yang sedang ranking**")
+    st.caption("Kata yang diusulkan muncul di banyak judul Top 10 pada subkategori yang sama dan dipakai lebih dari satu toko. "
+               "Merek dan seri pesaing tidak ikut. Kata yang berlawanan dengan judul sekarang (misalnya kasur pada kloset, atau listrik pada pemanas gas) tidak ditempel. "
+               "Pakai usulan hanya bila spesifikasinya benar — jangan menulis dual flush, soft close, atau ukuran yang produknya tidak punya. "
+               "Tag [INCLUDE PACKING KAYU] tetap di akhir.")
+    seo = M.seo_suggestions(rows, dasar=dasar)
+    show_table(
+        seo.drop(columns=["Kategori"]).rename(columns={"Kategori tampilan": "Kategori"}),
+        kinds={"Peringkat": "count"},
+        column_config={"Produk": st.column_config.TextColumn(width="large"), "Usulan judul": st.column_config.TextColumn(width="large"),
+                       "Kata kunci yang belum ada": st.column_config.TextColumn(width="medium")},
+    )
+
+    st.markdown("**Prediksi terlaris dibanding tren pasar**")
+    st.caption("Prediksi tetap dari model toko (bukan dari peringkat kompetitor). Status Sejalan = judul ketemu di ranking dan peringkatnya ≤ 20. "
+               "Tertinggal = judul ketemu tetapi di luar 20. Jenis lagi naik = judul tidak ketemu, tetapi jenis produknya sama dengan kata yang menang. "
+               "Belum terlihat = tidak ada di file bulan terakhir. Ekspor ini hanya memuat sekitar 20 produk teratas plus 3 produk toko di luar Top 20, "
+               "jadi SKU yang tidak muncul belum tentu tidak dicari pembeli.")
+    joined = M.join_forecast(rows, catalog, dasar=dasar)
+    if catalog is None or catalog.empty:
+        st.info("Prediksi belum tersambung. Jalankan analisa dulu agar SKU terlaris (prediksi 30 hari) bisa disandingkan dengan ranking ini.")
+    elif joined.empty:
+        st.caption("Katalog prediksi kosong.")
+    else:
+        counts = joined["Status"].value_counts().to_dict()
+        c = st.columns(4)
+        for col, status in zip(c, M.STATUS_ORDER):
+            card(col, status, fmt_num(counts.get(status, 0)), hint="produk di katalog prediksi")
+        top = joined.head(30)
+        show_table(
+            top,
+            kinds={"Prediksi unit/bulan": "count", "Peringkat pasar": "count"},
+            column_config={"Produk": st.column_config.TextColumn(width="large"), "Usulan judul": st.column_config.TextColumn(width="large"),
+                           "SKU": st.column_config.TextColumn(width="small")},
+        )
+    explain([
+        ("Jangan mengganti prediksi", "peringkat pasar tidak berisi qty. Keputusan stok dan iklan tetap memakai prediksi toko yang sudah diuji; ranking hanya bilang apakah jenis itu yang sedang dicari pembeli"),
+        ("Sejalan", "prioritas stok dan iklan. Jaga judul yang sudah naik, atau salin kata yang menang ke varian yang masih jauh"),
+        ("Tertinggal", "permintaan toko ada, tetapi kalah dari judul di atasnya. Cek kata kunci, harga, dan stok sebelum menambah budget"),
+        ("Jenis lagi naik", "pasar sedang membeli jenis ini, judul kita belum masuk daftar. Samakan kata di judul dengan yang tertulis di kolom kata kunci, tanpa meniru merek pesaing"),
+        ("Home & Living semua", "puncaknya sering kasur dan deterjen. Kloset yang laris di toko bisa tetap peringkat jauh di daftar umum, tetapi #1 di subkategori kloset"),
+    ], title="Cara membaca prediksi vs tren")
+    download_excel(
+        {"Peringkat Mitra10": board.drop(columns=["_id"], errors="ignore"), "Jenis yang menang": winners, "Saran SEO": seo, "Prediksi vs tren": joined},
+        "tren_pasar_seo.xlsx", key=f"xl-{key_prefix}", label="Unduh tren & SEO",
+    )
+
+
+def show_upload(features, *, frames, username: str, can_edit: bool, catalog: pd.DataFrame | None = None) -> None:
     from auth.ui import require
 
     master = load_master(features)
@@ -341,9 +447,11 @@ def show_upload(features, *, frames, username: str, can_edit: bool) -> None:
     if notice:
         st.success(notice)
     st.markdown("<div class='field-hint'>Unggah hasil ranking kompetitor per periode (bulan, kuartal, semester, atau tahun). Format yang terbaca: "
-                "<b>ekspor ranking Shopee</b> (Ranking, Change of Rank, Shop Name, Products Name, baris My Shop) atau <b>tabel biasa</b> sesuai template. "
-                "Tambahkan kolom <b>Kategori</b> (atau satu sheet per kategori, nama sheet = kategori), <b>Sales</b>, <b>Qty</b>, <b>Views</b>, dan bila "
-                "ranking dinilai per metrik, kolom <b>Dasar Ranking</b> (Sales / Qty / Views). Kolom <b>Periode</b> opsional; tanpa itu periode dipilih di bawah.</div>",
+                "<b>papan pasar</b> (Ranking, Change of Rank, Products Name, Shop Name, Tipe, Kategori, Time, Sub Kategori, Sub Kategori 1, "
+                "plus blok My Top3 Products Outside The Top20), <b>ekspor ranking Shopee</b> (dua baris per produk, baris My Shop), atau "
+                "<b>tabel biasa</b> sesuai template. Tipe Sales / Units Sold / Product Views dibaca sebagai dasar ranking. "
+                "Bila kolom Time hanya nama bulan tanpa tahun, tahun yang dipakai adalah tahun berjalan. "
+                "File papan pasar diunggah di sini, bukan di menu Data produk kompetitor.</div>",
                 unsafe_allow_html=True)
     if not can_edit:
         st.caption("Hanya pengguna dengan hak ubah Rekomendasi yang bisa mengunggah.")
@@ -367,7 +475,9 @@ def show_upload(features, *, frames, username: str, can_edit: bool) -> None:
             parsed = {p: K.parse_period(p) for p in rows["periode"].unique() if str(p).strip()}
             known = sorted({v for v in parsed.values() if v}, key=K.end_key)
             if known and all(parsed.get(p) for p in rows["periode"].unique()):
-                st.caption("Periode dari kolom Periode di file: " + ", ".join(K.period_label(p) for p in known))
+                bare = [str(p) for p in rows["periode"].unique() if not re.search(r"20\d{2}", str(p))]
+                st.caption("Periode dari file: " + ", ".join(K.period_label(p) for p in known)
+                           + (" · nama bulan tanpa tahun dibaca sebagai tahun berjalan." if bare else ""))
                 rows = rows.assign(periode=rows["periode"].map(parsed))
             else:
                 pid = _period_picker(f"rk-up-{round_no}")
@@ -378,6 +488,8 @@ def show_upload(features, *, frames, username: str, can_edit: bool) -> None:
                 part = rows.loc[rows["periode"] == pid]
                 _save_block(features, part, mapping.loc[mapping["Daftar"].isin(part["daftar"].unique())], pid, file=upload.name,
                             username=username, key=f"rk-up-{round_no}-{pid}", can_edit=can_edit, require=require)
+            with st.expander("Pratinjau tren pasar dan saran SEO (ikut tersimpan setelah tombol Simpan di atas)"):
+                show_market(rows, catalog=catalog, key_prefix=f"rk-prev-{round_no}")
 
     index = load_index(features)
     if _has_legacy(frames) and not any(str(m.get("file", "")).startswith("Data Kompetitor") for m in index.values()):

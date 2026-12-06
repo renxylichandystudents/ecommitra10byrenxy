@@ -213,8 +213,19 @@ def _drop_template_rows(frame: pd.DataFrame, spec: SourceSpec | None) -> pd.Data
     return frame.loc[filled].reset_index(drop=True)
 
 
+def is_market_board_frame(frame: pd.DataFrame) -> bool:
+    """Ekspor papan ranking (Time + Sub Kategori). Bukan daftar 2 baris per produk."""
+    names = {normalize_header(column) for column in frame.columns}
+    has_rank = bool(names & {"ranking", "rank", "peringkat"})
+    has_time = bool(names & {"time", "waktu", "month", "bulan"})
+    has_sub = bool(names & {"sub kategori", "sub kategori 1", "subcategory", "sub category"})
+    return has_rank and has_time and has_sub
+
+
 def _collapse_ranked_listing(frame: pd.DataFrame) -> pd.DataFrame:
     """Ekspor peringkat kompetitor Shopee: satu produk = 2 baris (peringkat + toko, lalu nama produk)."""
+    if is_market_board_frame(frame):
+        return frame
     columns = {normalize_header(column): column for column in frame.columns}
     rank_col, change_col = columns.get("ranking"), columns.get("change of rank")
     name_col, shop_col = columns.get("products name"), columns.get("shop name")

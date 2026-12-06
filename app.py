@@ -2155,6 +2155,17 @@ def _process_upload(store, spec, files) -> dict:
             status.update(label="File belum disimpan", state="error")
             outcome["message"] = "File belum disimpan karena kolom wajib belum cocok dengan menu ini."
             return outcome
+        if spec.key == "competitors":
+            from src.core.storage import is_market_board_frame
+
+            if is_market_board_frame(parsed):
+                status.update(label="File belum disimpan", state="error")
+                outcome["message"] = (
+                    "File ini ekspor papan ranking pasar (kolom Time, Tipe, dan Sub Kategori). "
+                    "Unggah di Rekomendasi › Ranking kategori › Unggah & periode supaya peringkat per bulan "
+                    "dan saran SEO tersambung ke prediksi terlaris. Menu Data produk kompetitor tidak memakai format ini."
+                )
+                return outcome
         if spec.site_code:
             from src.core.dc_stock import site_codes_in
 

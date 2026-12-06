@@ -72,15 +72,17 @@ DEFAULT_CATEGORIES: tuple[tuple[str, str, str], ...] = (
 )
 
 ALIASES = {
-    "periode": ("periode", "period", "bulan", "month"),
+    "periode": ("periode", "period", "bulan", "month", "time", "waktu"),
     "kategori": ("kategori", "category", "category name", "nama kategori", "kategori shopee"),
     "grup": ("grup", "kategori induk", "parent category", "kategori utama", "main category", "group"),
-    "dasar": ("dasar ranking", "ranking by", "metric", "metrik", "dasar"),
+    "dasar": ("dasar ranking", "ranking by", "metric", "metrik", "dasar", "tipe", "type"),
     "rank": ("ranking", "peringkat", "rank"),
     "change": ("change of rank", "perubahan peringkat", "perubahan"),
     "shop": ("shop name", "nama toko", "toko", "seller"),
     "product": ("products name", "product name", "nama produk", "judul produk", "produk"),
     "own": ("toko sendiri", "my shop", "toko saya"),
+    "sub": ("sub kategori", "subcategory", "sub category"),
+    "sub1": ("sub kategori 1", "subcategory 1", "sub category 1"),
     "sales": ("sales", "sales value", "penjualan", "penjualan (rp)", "omzet", "omset", "gmv", "nilai penjualan"),
     "qty": ("qty", "quantity", "units sold", "unit terjual", "terjual", "produk terjual", "jumlah terjual", "sold"),
     "views": ("views", "view", "dilihat", "product views", "pengunjung", "kunjungan", "page views", "jumlah dilihat"),
@@ -267,10 +269,11 @@ def split_path(text: object) -> tuple[str, str]:
 
 def group_of_name(text: object) -> str:
     t = _norm(text)
+    # "Home Appliances" memuat kata home, tetapi di Shopee itu elektronik (pemanas air, dll.).
+    if re.search(r"appliance|elektronik|electronic", t):
+        return EL
     if re.search(r"rumah|home|living", t):
         return HL
-    if re.search(r"elektronik|electronic", t):
-        return EL
     return ""
 
 
@@ -353,9 +356,162 @@ def _sheet_rows(raw: pd.DataFrame, sheet: str, many_sheets: bool) -> list[dict]:
     return [r for r in records if r.get("product")]
 
 
+def is_market_board(raw: pd.DataFrame) -> bool:
+    """Ekspor papan ranking Shopee: satu baris satu produk, plus Time (bulan), Tipe (Sales/Units Sold/Product Views),
+    Kategori, Sub Kategori, dan blok "My Top3 Products Outside The Top20"."""
+    head = _header_row(raw)
+    if head is None:
+        return False
+    names = {_norm(v) for v in raw.iloc[head].tolist()}
+    has_time = bool(names & set(ALIASES["periode"]) & {"time", "waktu", "month", "bulan"})
+    has_sub = bool(names & (set(ALIASES["sub"]) | set(ALIASES["sub1"])))
+    return has_time and has_sub
+
+
+def _blank_cell(value: object) -> bool:
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return True
+    text = str(value).strip().lower()
+    return text in {"", "nan", "none", "-"}
+
+
+def _cell_text(value: object) -> str:
+    return "" if _blank_cell(value) else str(value).strip()
+
+
+def _rank_number(value: object) -> int | None:
+    text = _cell_text(value).lstrip("#").replace(".0", "")
+    return int(text) if re.fullmatch(r"\d+", text) else None
+
+
+def _outside_marker(value: object) -> bool:
+    text = _norm(value)
+    return "outside the top" in text or text.startswith("my top")
+
+
+def _market_label(parent: str, sub: str, sub1: str) -> str:
+    return sub1 or sub or parent or "Tanpa kategori"
+
+
+def _market_board_rows(raw: pd.DataFrame, sheet: str) -> list[dict]:
+    """Papan ranking lebar → rekaman yang sama dengan _sheet_rows.
+
+    Sel Ranking kosong di awal daftar (biasanya peringkat 1–3) diisi dari urutan baris sampai angka peringkat
+    berikutnya. Blok "My Top3…" hanya menandai produk toko sendiri di bawahnya, sampai daftar (bulan/tipe/kategori)
+    berganti. Baris tanpa nama produk, "Deleted", dan satu baris toko tanpa judul yang tidak berpasangan diabaikan.
+    """
+    head = _header_row(raw)
+    if head is None:
+        return []
+    cols = _column_map(raw.iloc[head].tolist())
+    if "rank" not in cols or "product" not in cols:
+        return []
+
+    def cell(row, field):
+        idx = cols.get(field)
+        if idx is None or idx >= len(row):
+            return None
+        value = row[idx]
+        return None if _blank_cell(value) else value
+
+    records: list[dict] = []
+    pending: dict | None = None
+    outside = False
+    for i in range(head + 1, len(raw)):
+        row = raw.iloc[i].tolist()
+        rank_value = cell(row, "rank")
+        rank_text = _norm(rank_value)
+        if rank_text in set(ALIASES["rank"]):
+            pending = None
+            continue
+        if _outside_marker(rank_value):
+            outside = True
+            pending = None
+            continue
+        parent = _cell_text(cell(row, "kategori"))
+        sub = _cell_text(cell(row, "sub"))
+        sub1 = _cell_text(cell(row, "sub1"))
+        periode = _cell_text(cell(row, "periode"))
+        tipe = _cell_text(cell(row, "dasar"))
+        shop = _cell_text(cell(row, "shop"))
+        product = _cell_text(cell(row, "product"))
+        change = _cell_text(cell(row, "change"))
+        if product.lower() == "deleted":
+            pending = None
+            continue
+        key_filled = any((parent, sub, sub1, periode, tipe))
+        if not product and shop:
+            pending = {"rank": _rank_number(rank_value), "change": change, "shop": shop}
+            if key_filled:
+                outside = False if _list_changed(records, periode, tipe, parent, sub, sub1) else outside
+            continue
+        if not product:
+            pending = None
+            continue
+        if _list_changed(records, periode, tipe, parent, sub, sub1):
+            outside = False
+        rank = _rank_number(rank_value)
+        own = "mitra10" in shop.lower() or "mitra 10" in shop.lower() or _norm(change) == "my shop"
+        if pending is not None and _norm(pending["shop"]) == _norm(shop):
+            if rank is None and pending["rank"] is not None:
+                rank = pending["rank"]
+            if _norm(change) == "my shop" and pending["change"] and _norm(pending["change"]) != "my shop":
+                change = pending["change"]
+                own = True
+        pending = None
+        if _norm(change) == "my shop":
+            own = True
+            change = ""
+        label = _market_label(parent, sub, sub1)
+        records.append({
+            "_sheet": sheet, "_block": 0, "_title": label,
+            "rank": None if rank is None else str(rank),
+            "change": change, "shop": shop, "product": product, "own_flag": own,
+            "kategori": label, "grup": group_of_name(parent), "dasar": basis_of(tipe),
+            "periode": periode, "sales": None, "qty": None, "views": None,
+            "_outside": outside,
+        })
+    _fill_missing_ranks(records)
+    blocks: dict[tuple, int] = {}
+    for rec in records:
+        key = (rec["periode"], rec["dasar"], rec["kategori"])
+        if key not in blocks:
+            blocks[key] = len(blocks) + 1
+        rec["_block"] = blocks[key]
+        rec.pop("_outside", None)
+    return [r for r in records if r.get("product") and r.get("rank")]
+
+
+def _list_changed(records: list[dict], periode: str, tipe: str, parent: str, sub: str, sub1: str) -> bool:
+    if not records:
+        return False
+    prev = records[-1]
+    label = _market_label(parent, sub, sub1)
+    dasar = basis_of(tipe)
+    return bool(periode or tipe or parent or sub or sub1) and (
+        (periode and periode != prev["periode"]) or (dasar and dasar != prev["dasar"]) or (label and label != prev["kategori"])
+    )
+
+
+def _fill_missing_ranks(records: list[dict]) -> None:
+    """Peringkat kosong di bagian Top 20 diisi 1, 2, 3, … sesuai urutan. Angka yang tertulis tetap dipakai
+    (termasuk seri, misalnya dua produk di peringkat 4)."""
+    position: dict[tuple, int] = {}
+    for rec in records:
+        if rec.get("_outside"):
+            continue
+        key = (rec["periode"], rec["dasar"], rec["kategori"])
+        if rec["rank"] is None:
+            nxt = position.get(key, 0) + 1
+            rec["rank"] = str(nxt)
+            position[key] = nxt
+        else:
+            position[key] = int(rec["rank"])
+
+
 def parse_upload(data: bytes, filename: str) -> pd.DataFrame:
-    """File ranking (ekspor Shopee 2 baris per produk, atau tabel biasa; satu atau banyak sheet) → baris rapi ROW_COLUMNS
-    (kolom periode berisi teks dari file bila ada, akan diisi periode pilihan pengguna bila kosong)."""
+    """File ranking (ekspor Shopee 2 baris per produk, tabel biasa, atau papan pasar dengan kolom Time dan
+    Sub Kategori) → baris rapi ROW_COLUMNS. Kolom periode berisi teks dari file bila ada."""
     if str(filename).lower().endswith((".xlsx", ".xls", ".xlsm")):
         sheets = pd.read_excel(io.BytesIO(data), sheet_name=None, header=None, dtype=object)
     else:
@@ -365,7 +521,11 @@ def parse_upload(data: bytes, filename: str) -> pd.DataFrame:
     many = len(sheets) > 1
     rows: list[dict] = []
     for name, raw in sheets.items():
-        rows += _sheet_rows(raw.reset_index(drop=True), str(name), many)
+        frame = raw.reset_index(drop=True)
+        if is_market_board(frame):
+            rows += _market_board_rows(frame, str(name))
+        else:
+            rows += _sheet_rows(frame, str(name), many)
     if not rows:
         return pd.DataFrame(columns=ROW_COLUMNS)
     frame = pd.DataFrame(rows)
@@ -385,7 +545,7 @@ def parse_upload(data: bytes, filename: str) -> pd.DataFrame:
         groups.append(group_of_name(grp) or top)
     out["kategori"], out["grup"] = cats, groups
     out["dasar"] = frame["dasar"].map(basis_of)
-    keys = list(zip(frame["_sheet"], frame["_block"], out["kategori"], out["dasar"]))
+    keys = list(zip(frame["_sheet"], frame["_block"], out["periode"].astype(str), out["kategori"], out["dasar"]))
     ids = {k: i + 1 for i, k in enumerate(dict.fromkeys(keys))}
     out["daftar"] = [ids[k] for k in keys]
     out = out.dropna(subset=["rank"])
