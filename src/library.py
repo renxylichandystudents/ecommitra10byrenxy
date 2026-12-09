@@ -389,6 +389,27 @@ _ROW_FIELDS = ("order_id", "sku", "variation", "product_name")
 _ARCHIVE_META = ("_submitted_at", "_source_key", "_row_hash", "Nama file")
 
 
+_EMPTY_TOKENS = {"", "nan", "none", "<na>", "nat", "-", "—", "tidak ada"}
+
+
+def _norm_token(value: object) -> str:
+    """Teks pembanding: sel kosong (NaN, None, pd.NA, "<NA>" dari arsip parquet) jadi "", spasi dirapikan, huruf kecil."""
+    try:
+        if value is None or (not isinstance(value, str) and pd.isna(value)):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = " ".join(str(value).split()).lower()
+    return "" if text in _EMPTY_TOKENS else text
+
+
+def _norm_sku(value: object) -> str:
+    from src.ingest import _clean_sku
+
+    text = _norm_token(value)
+    return "" if not text else _norm_token(_clean_sku(value if isinstance(value, (int, float)) else text))
+
+
 def _row_keys(source: pd.DataFrame) -> pd.Series | None:
     """Kunci satu baris pesanan: No. Pesanan + SKU + variasi + nama produk. None bila tidak ada No. Pesanan."""
     table = source.drop(columns=["Nama file"], errors="ignore")
@@ -401,9 +422,18 @@ def _row_keys(source: pd.DataFrame) -> pd.Series | None:
         if column is None:
             part = pd.Series("", index=source.index, dtype=object)
         else:
-            part = table[column].map(_clean_token).astype(str).str.strip().str.lower()
+            norm = _norm_sku if field in {"sku", "order_id"} else _norm_token
+            part = table[column].map(norm).astype(str)
         key = key + "|" + part.values
     return key
+
+
+def duplicate_rows(source: pd.DataFrame | None) -> int:
+    """Baris dengan kunci pesanan yang sama lebih dari sekali (tersimpan ganda)."""
+    if source is None or source.empty:
+        return 0
+    keys = _row_keys(source)
+    return 0 if keys is None else int(keys.duplicated().sum())
 
 
 def merge_month_source(previous: pd.DataFrame | None, incoming: pd.DataFrame) -> tuple[pd.DataFrame, int]:
@@ -423,6 +453,8 @@ def merge_month_source(previous: pd.DataFrame | None, incoming: pd.DataFrame) ->
     if old_keys is None or new_keys is None:
         return incoming, 0
     keep = previous.loc[~old_keys.isin(set(new_keys.tolist())).to_numpy()]
+    # Baris ganda lama (sisa pemulihan sebelumnya) ikut dirapikan: satu kunci = satu baris.
+    keep = keep.loc[~_row_keys(keep).duplicated(keep="last").to_numpy()] if not keep.empty else keep
     if keep.empty:
         return incoming, 0
     merged = pd.concat([keep, incoming], ignore_index=True, sort=False)
@@ -539,7 +571,8 @@ def archive_gaps(archive: pd.DataFrame | None) -> list[dict]:
         bundle = _load_bundle(key) if catalog["months"].get(key) else None
         stored = bundle.get("source") if isinstance(bundle, dict) else None
         library_orders = _order_count(stored) if isinstance(stored, pd.DataFrame) and not stored.empty else 0
-        if archive_orders > library_orders:
+        doubled = duplicate_rows(stored) if isinstance(stored, pd.DataFrame) else 0
+        if archive_orders > library_orders or doubled:
             gaps.append(
                 {
                     "key": key,
@@ -548,6 +581,7 @@ def archive_gaps(archive: pd.DataFrame | None) -> list[dict]:
                     "archive_orders": archive_orders,
                     "library_rows": int(len(stored)) if isinstance(stored, pd.DataFrame) else 0,
                     "archive_rows": int(len(part)),
+                    "duplicate_rows": doubled,
                 }
             )
     return gaps

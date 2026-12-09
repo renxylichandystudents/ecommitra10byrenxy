@@ -5,6 +5,7 @@ Diperbarui: 9 Desember 2026 (Unggahan transaksi tidak lagi mengosongkan bulan; p
 - Penyebab prediksi Desember rendah: unggahan `sales.xlsx` 8 Des 2026 09:26 hanya memuat 4 baris November, lalu `store_upload` mengganti seluruh isi November (9.182 baris → 4). Level 28 hari membaca 11–30 Nov sebagai 0, sehingga prediksi ±200 unit/hari Top 50 padahal aktual 1–8 Des ±351 unit/hari. Oktober juga turun 7.744 → 7.255 baris pada unggahan 28 Nov.
 - `store_upload` sekarang menggabung per No. Pesanan + SKU + variasi + nama produk: baris yang sama memakai status terbaru, baris lama yang tidak ada di file tetap disimpan. Riwayat perubahan menyebut berapa baris lama dipertahankan.
 - Folder data memeriksa arsip menu Data transaksi (gabungan semua file yang pernah diunggah). Bila ada bulan yang pesanannya lebih sedikit dari arsip, muncul peringatan dan tombol **Pulihkan bulan dari arsip unggahan** (Super user / E-commerce specialist). Setelah pulih, jalankan analisa lagi.
+- Kunci baris memperlakukan sel kosong arsip parquet (`<NA>`) sama dengan sel kosong Excel, dan SKU angka `100037928.0` sama dengan `100037928`. Pemulihan pertama sempat menyimpan Oktober ganda (7.255 + 7.744 baris); Folder data kini juga menandai baris ganda dan tombol Pulihkan merapikannya (satu kunci = satu baris).
 - Rumus prediksi dan safety stock tidak diubah.
 
 Diperbarui: 6 Desember 2026 (Papan ranking pasar: peringkat Mitra10, saran SEO, dan sambungan ke prediksi terlaris).

@@ -6185,11 +6185,12 @@ def _archive_repair_box(saved: list[dict]) -> None:
         return
     lines = [
         f"{g['label']}: Folder data {format_number(g['library_orders'])} pesanan · arsip unggahan {format_number(g['archive_orders'])} pesanan"
+        + (f" · {format_number(g['duplicate_rows'])} baris tersimpan ganda" if g.get("duplicate_rows") else "")
         for g in gaps
     ]
     st.warning(
-        "Ada bulan yang isinya lebih sedikit daripada semua file yang pernah diunggah (pernah tertimpa file yang hanya "
-        "memuat sebagian bulan). Prediksi, Laporan, dan Evaluasi model memakai Folder data, jadi angkanya ikut turun.\n\n- "
+        "Ada bulan yang isinya tidak sama dengan semua file yang pernah diunggah (pernah tertimpa file yang hanya "
+        "memuat sebagian bulan, atau ada baris tersimpan ganda). Prediksi, Laporan, dan Evaluasi model memakai Folder data, jadi angkanya ikut turun.\n\n- "
         + "\n- ".join(lines)
     )
     if not can(AUTH_USER.role, "ubah_data_latih"):

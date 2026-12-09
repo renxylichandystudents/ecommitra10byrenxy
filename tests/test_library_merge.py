@@ -98,3 +98,43 @@ class MergeMonthTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchiveRoundTripTest(unittest.TestCase):
+    """Arsip parquet menyimpan sel kosong sebagai <NA>; baris yang sama tidak boleh tersimpan ganda."""
+
+    def setUp(self):
+        self._dir, self._catalog = lib.LIBRARY_DIR, lib.CATALOG_PATH
+        self.tmp = tempfile.TemporaryDirectory()
+        lib.configure_root(Path(self.tmp.name))
+
+    def tearDown(self):
+        lib.LIBRARY_DIR, lib.CATALOG_PATH = self._dir, self._catalog
+        self.tmp.cleanup()
+
+    def test_doubled_month_repaired_from_parquet_archive(self):
+        from src.core.storage import LocalDataStore
+
+        rows = [(f"INV{d}", f"2026-10-{d:02d} 10:00", 100037928.0 if d % 2 else "100037932", None if d % 3 else "Putih",
+                 f"Produk {d % 3}", 2, "4.900" if d % 2 else 4900, "Selesai") for d in range(1, 29)]
+        frame = _frame(rows)
+        store = LocalDataStore(Path(self.tmp.name))
+        store.submit_source("transactions", frame, filenames=["okt.xlsx"])
+        lib.store_upload(frame, clean_order_frame(frame), ["okt.xlsx"])
+        archive = store.read_source("transactions")
+        # Kondisi di server setelah pemulihan pertama: Folder data berisi baris library + baris arsip yang sama.
+        doubled = pd.concat([frame, lib.archive_raw(archive)], ignore_index=True)
+        catalog = lib._read_catalog()
+        lib._write_month(catalog, "2026-10", doubled, clean_order_frame(doubled), ["x"], "now")
+        lib._write_catalog(catalog)
+        self.assertEqual(lib.duplicate_rows(doubled), 28)
+        gaps = lib.archive_gaps(archive)
+        self.assertEqual(gaps[0]["duplicate_rows"], 28)
+        lib.repair_from_archive(archive)
+        bundle = lib._load_bundle("2026-10")
+        self.assertEqual(len(bundle["source"]), 28)
+        self.assertEqual(float(bundle["orders"]["gross_qty"].sum()), 56.0)
+        self.assertEqual(lib.archive_gaps(archive), [])
+        # Unggahan ulang file yang sama setelah pulih tidak menambah baris.
+        lib.store_upload(frame, clean_order_frame(frame), ["okt.xlsx"])
+        self.assertEqual(len(lib._load_bundle("2026-10")["source"]), 28)
