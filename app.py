@@ -6200,6 +6200,7 @@ def _archive_repair_box(saved: list[dict]) -> None:
         with st.spinner("Memulihkan dari arsip unggahan..."):
             notes = library_store.repair_from_archive(DATA_STORE.read_source("transactions"), [g["key"] for g in gaps])
             st.cache_data.clear()
+            st.session_state["_data-dirty"] = True  # Beranda/Upload data langsung menandai perlu analisa ulang
             sync_file_vault()
         set_upload_notice("folder-repair", True, " ".join(notes) + " Jalankan analisa lagi agar prediksi memakai data yang sudah pulih.")
         st.rerun()
@@ -9402,8 +9403,13 @@ with PAGE_ROOT.container(key="page-root"):
 
             previous = st.session_state.get("analysis") if not run else None
             reuse = isinstance(previous, dict) and previous.get("ensemble_weights") and previous.get("period") == period
+            # Jendela prediksi mulai hari ini, jadi hari ini (belum selesai, mis. data s.d. 14:03) tidak ikut
+            # dilatih: hari terpotong menurunkan level 28 hari SKU yang jarang laku. Sama dengan _forecast_stock_as_of.
+            train_history = _history_before(base_history, today)
+            if train_history.empty:
+                train_history = base_history
             combined, stock, outcome = build_forecast(
-                base_history,
+                train_history,
                 orders,
                 period=period,
                 as_of=today,

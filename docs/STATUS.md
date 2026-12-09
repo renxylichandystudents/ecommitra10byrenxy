@@ -1,5 +1,11 @@
 # Status terbaru aplikasi
 
+Diperbarui: 9 Desember 2026 malam (Audit jalur analisa setelah pemulihan Oktober/November).
+
+- Jalankan analisa tidak lagi melatih model dengan hari ini yang belum selesai (mis. transaksi s.d. 14:03). Jendela prediksi mulai hari ini, jadi data latih dipotong s.d. kemarin, sama dengan jalur prediksi tanggal lampau (`_forecast_stock_as_of`). Level 28 hari dan walk-forward ensemble tidak lagi ditarik turun hari terpotong.
+- Setelah Pulihkan dari arsip, status analisa langsung "ada data baru" (tidak menunggu hash latar).
+- Data Folder data setelah pemulihan: Oktober 7.744 baris / 6.885 pesanan, November 9.182 / 8.093, total 66.170 baris = arsip Data transaksi. Rumus prediksi dan safety stock tidak diubah.
+
 Diperbarui: 9 Desember 2026 (Unggahan transaksi tidak lagi mengosongkan bulan; pemulihan dari arsip unggahan).
 
 - Penyebab prediksi Desember rendah: unggahan `sales.xlsx` 8 Des 2026 09:26 hanya memuat 4 baris November, lalu `store_upload` mengganti seluruh isi November (9.182 baris → 4). Level 28 hari membaca 11–30 Nov sebagai 0, sehingga prediksi ±200 unit/hari Top 50 padahal aktual 1–8 Des ±351 unit/hari. Oktober juga turun 7.744 → 7.255 baris pada unggahan 28 Nov.
