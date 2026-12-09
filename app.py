@@ -6168,7 +6168,7 @@ def ads_by_month(ads_frames, start, end) -> pd.DataFrame:
 
 
 @st.cache_data(show_spinner=False, max_entries=2)
-def _cached_archive_gaps(stamp: tuple[float, ...], archive_stamp: str, version: int = 2) -> list[dict]:
+def _cached_archive_gaps(stamp: tuple[float, ...], archive_stamp: str, version: int = 3) -> list[dict]:
     del stamp, archive_stamp, version  # version: naikkan bila aturan pemeriksaan berubah
     return library_store.archive_gaps(DATA_STORE.read_source("transactions"))
 
@@ -6177,7 +6177,7 @@ def _archive_repair_box(saved: list[dict]) -> None:
     """Bulan yang isinya pernah tertimpa unggahan sebagian dipulihkan dari arsip menu Data transaksi."""
     try:
         entry = DATA_STORE._read_registry().get("sources", {}).get("transactions", {})
-        gaps = _cached_archive_gaps(bundle_stamp([item["key"] for item in saved]), str(entry.get("updated_at", "")), 2)
+        gaps = _cached_archive_gaps(bundle_stamp([item["key"] for item in saved]), str(entry.get("updated_at", "")), 3)
     except Exception as exc:  # noqa: BLE001 - pemeriksaan tidak boleh menghentikan halaman
         st.caption(f"Pemeriksaan arsip transaksi belum bisa dijalankan: {exc}")
         return

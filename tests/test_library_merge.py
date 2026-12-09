@@ -138,3 +138,25 @@ class ArchiveRoundTripTest(unittest.TestCase):
         # Unggahan ulang file yang sama setelah pulih tidak menambah baris.
         lib.store_upload(frame, clean_order_frame(frame), ["okt.xlsx"])
         self.assertEqual(len(lib._load_bundle("2026-10")["source"]), 28)
+
+
+class RenamedTitleTest(unittest.TestCase):
+    def setUp(self):
+        self._dir, self._catalog = lib.LIBRARY_DIR, lib.CATALOG_PATH
+        self.tmp = tempfile.TemporaryDirectory()
+        lib.configure_root(Path(self.tmp.name))
+
+    def tearDown(self):
+        lib.LIBRARY_DIR, lib.CATALOG_PATH = self._dir, self._catalog
+        self.tmp.cleanup()
+
+    def test_title_and_header_change_do_not_double_rows(self):
+        first = _frame(_month("2026-10", 1, 20))
+        lib.store_upload(first, clean_order_frame(first), ["a.xlsx"])
+        later = first.rename(columns={"Variasi": "Nama Variasi"}).copy()
+        later["Nama Produk"] = later["Nama Produk"] + " - Judul SEO Baru"
+        later.loc[later.index[-1], "Status Pesanan"] = "Batal"
+        lib.store_upload(later, clean_order_frame(later), ["b.xlsx"])
+        source = lib._load_bundle("2026-10")["source"]
+        self.assertEqual(len(source), 20)
+        self.assertEqual(lib.duplicate_rows(source), 0)

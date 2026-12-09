@@ -410,22 +410,35 @@ def _norm_sku(value: object) -> str:
     return "" if not text else _norm_token(_clean_sku(value if isinstance(value, (int, float)) else text))
 
 
+def _field_values(table: pd.DataFrame, field: str, norm) -> pd.Series:
+    """Nilai satu kolom kanonik, diambil dari semua kolom alias yang ada (ekspor lama/baru bisa beda judul kolom)."""
+    from src.ingest import COLUMN_ALIASES, _normalize_header
+
+    aliases = set(COLUMN_ALIASES.get(field, ()))
+    columns = [column for column in table.columns if _normalize_header(str(column)) in aliases]
+    out = pd.Series("", index=table.index, dtype=object)
+    for column in columns:
+        values = table[column].map(norm).astype(str)
+        out = out.where(out.ne(""), values)
+    return out
+
+
 def _row_keys(source: pd.DataFrame) -> pd.Series | None:
-    """Kunci satu baris pesanan: No. Pesanan + SKU + variasi + nama produk. None bila tidak ada No. Pesanan."""
+    """Kunci satu baris pesanan, sama dengan arsip Data transaksi: No. Pesanan + SKU + variasi.
+
+    Judul produk tidak ikut kunci karena judul listing bisa diganti (SEO) di antara dua ekspor; judul baru
+    dipakai hanya bila SKU dan variasi kosong. None bila tidak ada No. Pesanan.
+    """
     table = source.drop(columns=["Nama file"], errors="ignore")
-    mapping = map_columns(table)
-    if "order_id" not in mapping:
+    order = _field_values(table, "order_id", _norm_sku)
+    if not order.ne("").any():
         return None
-    key = pd.Series("", index=source.index, dtype=object)
-    for field in _ROW_FIELDS:
-        column = mapping.get(field) or (mapping.get("parent_sku") if field == "sku" else None)
-        if column is None:
-            part = pd.Series("", index=source.index, dtype=object)
-        else:
-            norm = _norm_sku if field in {"sku", "order_id"} else _norm_token
-            part = table[column].map(norm).astype(str)
-        key = key + "|" + part.values
-    return key
+    sku = _field_values(table, "sku", _norm_sku)
+    sku = sku.where(sku.ne(""), _field_values(table, "parent_sku", _norm_sku))
+    variation = _field_values(table, "variation", _norm_token)
+    name = _field_values(table, "product_name", _norm_token)
+    name = name.where(sku.eq("") & variation.eq(""), "")
+    return order + "|" + sku + "|" + variation + "|" + name
 
 
 def duplicate_rows(source: pd.DataFrame | None) -> int:
