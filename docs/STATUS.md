@@ -1,5 +1,12 @@
 # Status terbaru aplikasi
 
+Diperbarui: 9 Desember 2026 (Unggahan transaksi tidak lagi mengosongkan bulan; pemulihan dari arsip unggahan).
+
+- Penyebab prediksi Desember rendah: unggahan `sales.xlsx` 8 Des 2026 09:26 hanya memuat 4 baris November, lalu `store_upload` mengganti seluruh isi November (9.182 baris → 4). Level 28 hari membaca 11–30 Nov sebagai 0, sehingga prediksi ±200 unit/hari Top 50 padahal aktual 1–8 Des ±351 unit/hari. Oktober juga turun 7.744 → 7.255 baris pada unggahan 28 Nov.
+- `store_upload` sekarang menggabung per No. Pesanan + SKU + variasi + nama produk: baris yang sama memakai status terbaru, baris lama yang tidak ada di file tetap disimpan. Riwayat perubahan menyebut berapa baris lama dipertahankan.
+- Folder data memeriksa arsip menu Data transaksi (gabungan semua file yang pernah diunggah). Bila ada bulan yang pesanannya lebih sedikit dari arsip, muncul peringatan dan tombol **Pulihkan bulan dari arsip unggahan** (Super user / E-commerce specialist). Setelah pulih, jalankan analisa lagi.
+- Rumus prediksi dan safety stock tidak diubah.
+
 Diperbarui: 6 Desember 2026 (Papan ranking pasar: peringkat Mitra10, saran SEO, dan sambungan ke prediksi terlaris).
 
 - Rekomendasi › Ranking kategori membaca ekspor papan pasar (kolom Time, Tipe, Kategori, Sub Kategori, blok My Top3 di luar Top 20). Tab **Tren pasar & SEO** menampilkan peringkat Mitra10 per bulan, jenis yang menang, dan usulan judul dari kata yang dipakai banyak toko di Top 10.

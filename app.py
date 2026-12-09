@@ -6167,6 +6167,43 @@ def ads_by_month(ads_frames, start, end) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+@st.cache_data(show_spinner=False, max_entries=2)
+def _cached_archive_gaps(stamp: tuple[float, ...], archive_stamp: str) -> list[dict]:
+    del stamp, archive_stamp
+    return library_store.archive_gaps(DATA_STORE.read_source("transactions"))
+
+
+def _archive_repair_box(saved: list[dict]) -> None:
+    """Bulan yang isinya pernah tertimpa unggahan sebagian dipulihkan dari arsip menu Data transaksi."""
+    try:
+        entry = DATA_STORE._read_registry().get("sources", {}).get("transactions", {})
+        gaps = _cached_archive_gaps(bundle_stamp([item["key"] for item in saved]), str(entry.get("updated_at", "")))
+    except Exception as exc:  # noqa: BLE001 - pemeriksaan tidak boleh menghentikan halaman
+        st.caption(f"Pemeriksaan arsip transaksi belum bisa dijalankan: {exc}")
+        return
+    if not gaps:
+        return
+    lines = [
+        f"{g['label']}: Folder data {format_number(g['library_orders'])} pesanan · arsip unggahan {format_number(g['archive_orders'])} pesanan"
+        for g in gaps
+    ]
+    st.warning(
+        "Ada bulan yang isinya lebih sedikit daripada semua file yang pernah diunggah (pernah tertimpa file yang hanya "
+        "memuat sebagian bulan). Prediksi, Laporan, dan Evaluasi model memakai Folder data, jadi angkanya ikut turun.\n\n- "
+        + "\n- ".join(lines)
+    )
+    if not can(AUTH_USER.role, "ubah_data_latih"):
+        st.caption("Minta Super user atau E-commerce specialist menekan Pulihkan di halaman ini.")
+        return
+    if st.button("Pulihkan bulan dari arsip unggahan", key="repair-archive", type="primary"):
+        with st.spinner("Memulihkan dari arsip unggahan..."):
+            notes = library_store.repair_from_archive(DATA_STORE.read_source("transactions"), [g["key"] for g in gaps])
+            st.cache_data.clear()
+            sync_file_vault()
+        set_upload_notice("folder-repair", True, " ".join(notes) + " Jalankan analisa lagi agar prediksi memakai data yang sudah pulih.")
+        st.rerun()
+
+
 def show_folder_menu() -> None:
     """Daftar data tersimpan menurut bulan dan tahun, plus riwayat impor."""
     saved = list_months()
@@ -6175,9 +6212,12 @@ def show_folder_menu() -> None:
         [
             "Data yang sudah diimpor tersimpan di sini.",
             ("Data latih", "bulan yang dipakai dipilih di Upload data › Setelan analisa"),
-            ("Unggah ulang transaksi", "file baru yang memuat bulan yang sama menggantikan isi bulan itu"),
+            ("Unggah ulang transaksi", "file baru digabung per No. Pesanan + SKU: baris yang sama memakai status terbaru, "
+             "baris lama yang tidak ada di file tetap disimpan, jadi file sebagian bulan tidak mengosongkan bulan itu"),
         ]
     )
+    show_upload_notice("folder-repair")
+    _archive_repair_box(saved)
     if not saved:
         st.write("Belum ada data tersimpan.")
     else:

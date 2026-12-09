@@ -385,8 +385,78 @@ def _change_note(label: str, previous_source: pd.DataFrame | None, source_part: 
     return f"{label} diperbarui. " + ". ".join(parts) + ".", True
 
 
+_ROW_FIELDS = ("order_id", "sku", "variation", "product_name")
+_ARCHIVE_META = ("_submitted_at", "_source_key", "_row_hash", "Nama file")
+
+
+def _row_keys(source: pd.DataFrame) -> pd.Series | None:
+    """Kunci satu baris pesanan: No. Pesanan + SKU + variasi + nama produk. None bila tidak ada No. Pesanan."""
+    table = source.drop(columns=["Nama file"], errors="ignore")
+    mapping = map_columns(table)
+    if "order_id" not in mapping:
+        return None
+    key = pd.Series("", index=source.index, dtype=object)
+    for field in _ROW_FIELDS:
+        column = mapping.get(field) or (mapping.get("parent_sku") if field == "sku" else None)
+        if column is None:
+            part = pd.Series("", index=source.index, dtype=object)
+        else:
+            part = table[column].map(_clean_token).astype(str).str.strip().str.lower()
+        key = key + "|" + part.values
+    return key
+
+
+def merge_month_source(previous: pd.DataFrame | None, incoming: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Gabung isi bulan lama dengan unggahan baru per baris pesanan.
+
+    Baris yang ada di file baru menggantikan baris lama yang sama (status terbaru). Baris lama yang tidak
+    ada di file baru tetap disimpan, jadi file yang hanya memuat sebagian bulan (mis. ekspor Desember yang
+    membawa beberapa pesanan akhir November) tidak lagi mengosongkan bulan itu. Hasil: (isi bulan, baris
+    lama yang dipertahankan).
+    """
+    if previous is None or previous.empty:
+        return incoming, 0
+    if incoming is None or incoming.empty:
+        return previous, int(len(previous))
+    old_keys = _row_keys(previous)
+    new_keys = _row_keys(incoming)
+    if old_keys is None or new_keys is None:
+        return incoming, 0
+    keep = previous.loc[~old_keys.isin(set(new_keys.tolist())).to_numpy()]
+    if keep.empty:
+        return incoming, 0
+    merged = pd.concat([keep, incoming], ignore_index=True, sort=False)
+    return merged.reset_index(drop=True), int(len(keep))
+
+
+def _orders_from_source(source_part: pd.DataFrame, fallback: pd.DataFrame | None) -> pd.DataFrame:
+    from src.ingest import clean_order_frame
+
+    try:
+        return clean_order_frame(source_part).reset_index(drop=True)
+    except Exception:  # noqa: BLE001 - kolom tidak lengkap: pakai pesanan dari unggahan
+        return fallback if isinstance(fallback, pd.DataFrame) else pd.DataFrame()
+
+
+def _write_month(catalog: dict, key: str, source_part: pd.DataFrame, order_part: pd.DataFrame, filenames: list[str], now: str) -> None:
+    until = ""
+    if isinstance(order_part, pd.DataFrame) and not order_part.empty and "order_time" in order_part.columns:
+        stamp_dt = pd.to_datetime(order_part["order_time"], errors="coerce").max()
+        if pd.notna(stamp_dt):
+            until = stamp_dt.date().isoformat()
+    pd.to_pickle({"source": source_part, "orders": order_part}, LIBRARY_DIR / f"{key}.pkl")
+    catalog["months"][key] = {
+        "label": month_label(key),
+        "rows": int(len(source_part)),
+        "orders": _order_count(source_part),
+        "files": list(filenames),
+        "updated_at": now,
+        "order_until": until,
+    }
+
+
 def store_upload(source: pd.DataFrame, orders: pd.DataFrame, filenames: list[str]) -> tuple[list[str], list[str]]:
-    """Simpan unggahan per bulan. Bulan yang sama diganti hanya bila isinya berubah."""
+    """Simpan unggahan per bulan. Bulan yang sudah ada digabung per baris pesanan, bukan diganti seluruhnya."""
     if source is None or source.empty:
         return [], []
     catalog = _read_catalog()
@@ -414,25 +484,20 @@ def store_upload(source: pd.DataFrame, orders: pd.DataFrame, filenames: list[str
         previous_source = None
         if previous_bundle is not None and isinstance(previous_bundle.get("source"), pd.DataFrame):
             previous_source = previous_bundle["source"]
-        rows_now = int(len(source_part))
-        orders_now = _order_count(source_part)
-        until = ""
-        if isinstance(order_part, pd.DataFrame) and not order_part.empty and "order_time" in order_part.columns:
-            stamp_dt = pd.to_datetime(order_part["order_time"], errors="coerce").max()
-            if pd.notna(stamp_dt):
-                until = stamp_dt.date().isoformat()
+        kept = 0
+        if key != "tanpa-bulan" and previous_source is not None and not previous_source.empty:
+            source_part, kept = merge_month_source(previous_source, source_part)
+            if kept:
+                order_part = _orders_from_source(source_part, order_part)
         label = month_label(key)
         change, changed = _change_note(label, previous_source, source_part)
+        if kept:
+            change += (
+                f" {_fmt_count(kept)} baris lama yang tidak ada di file ini tetap disimpan "
+                "(digabung per No. Pesanan + SKU, bukan diganti)."
+            )
         if changed:
-            pd.to_pickle({"source": source_part, "orders": order_part}, LIBRARY_DIR / f"{key}.pkl")
-            catalog["months"][key] = {
-                "label": label,
-                "rows": rows_now,
-                "orders": orders_now,
-                "files": list(filenames),
-                "updated_at": now,
-                "order_until": until,
-            }
+            _write_month(catalog, key, source_part, order_part, filenames, now)
         catalog["history"].insert(
             0,
             {"at": now, "data": label, "files": file_text, "change": change},
@@ -441,3 +506,82 @@ def store_upload(source: pd.DataFrame, orders: pd.DataFrame, filenames: list[str
         saved_keys.append(key)
     _write_catalog(catalog)
     return saved_keys, notes
+
+
+def archive_raw(archive: pd.DataFrame | None) -> pd.DataFrame:
+    """Arsip menu Data transaksi tanpa kolom bantu (kolom kanonik dan metadata), kembali ke kolom ekspor Shopee."""
+    if archive is None or archive.empty:
+        return pd.DataFrame()
+    from src.core.schemas import SOURCE_SPECS
+
+    canonical = set(SOURCE_SPECS["transactions"].aliases.keys())
+    drop = [
+        column
+        for column in archive.columns
+        if column in _ARCHIVE_META or (column in canonical and str(column) == str(column).lower() and " " not in str(column))
+    ]
+    return archive.drop(columns=drop, errors="ignore").reset_index(drop=True)
+
+
+def archive_gaps(archive: pd.DataFrame | None) -> list[dict]:
+    """Bulan yang No. Pesanan-nya di arsip unggahan lebih banyak daripada di library (isi bulan pernah tertimpa)."""
+    raw = archive_raw(archive)
+    if raw.empty:
+        return []
+    catalog = _read_catalog()
+    stamps = _month_series(raw)
+    gaps: list[dict] = []
+    for key in sorted(set(stamps.tolist())):
+        if key == "tanpa-bulan":
+            continue
+        part = raw.loc[stamps.eq(key)]
+        archive_orders = _order_count(part)
+        bundle = _load_bundle(key) if catalog["months"].get(key) else None
+        stored = bundle.get("source") if isinstance(bundle, dict) else None
+        library_orders = _order_count(stored) if isinstance(stored, pd.DataFrame) and not stored.empty else 0
+        if archive_orders > library_orders:
+            gaps.append(
+                {
+                    "key": key,
+                    "label": month_label(key),
+                    "library_orders": library_orders,
+                    "archive_orders": archive_orders,
+                    "library_rows": int(len(stored)) if isinstance(stored, pd.DataFrame) else 0,
+                    "archive_rows": int(len(part)),
+                }
+            )
+    return gaps
+
+
+def repair_from_archive(archive: pd.DataFrame | None, keys: list[str] | None = None) -> list[str]:
+    """Pulihkan bulan yang tertimpa dari arsip unggahan (gabungan semua file yang pernah diunggah)."""
+    raw = archive_raw(archive)
+    if raw.empty:
+        return []
+    wanted = set(keys) if keys else {item["key"] for item in archive_gaps(archive)}
+    if not wanted:
+        return []
+    catalog = _read_catalog()
+    stamps = _month_series(raw)
+    now = datetime.now().strftime("%d-%m-%Y %H:%M")
+    notes: list[str] = []
+    LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    for key in sorted(wanted):
+        incoming = raw.loc[stamps.eq(key)].reset_index(drop=True)
+        if incoming.empty:
+            continue
+        bundle = _load_bundle(key) if catalog["months"].get(key) else None
+        previous_source = bundle.get("source") if isinstance(bundle, dict) else None
+        # Arsip memuat versi terbaru tiap baris; baris library yang tidak ada di arsip tetap disimpan.
+        merged, _kept = merge_month_source(previous_source, incoming)
+        order_part = _orders_from_source(merged, None)
+        label = month_label(key)
+        change, changed = _change_note(label, previous_source, merged)
+        change = change.replace(" diperbarui.", " dipulihkan dari arsip unggahan.", 1)
+        if changed:
+            files = list((catalog["months"].get(key) or {}).get("files", [])) or ["arsip unggahan"]
+            _write_month(catalog, key, merged, order_part, files, now)
+        catalog["history"].insert(0, {"at": now, "data": label, "files": "Arsip Data transaksi", "change": change})
+        notes.append(change)
+    _write_catalog(catalog)
+    return notes
