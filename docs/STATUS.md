@@ -3,6 +3,7 @@
 Diperbarui: 9 Desember 2026 malam (Audit jalur analisa setelah pemulihan Oktober/November).
 
 - Jalankan analisa tidak lagi melatih model dengan hari ini yang belum selesai (mis. transaksi s.d. 14:03). Jendela prediksi mulai hari ini, jadi data latih dipotong s.d. kemarin, sama dengan jalur prediksi tanggal lampau (`_forecast_stock_as_of`). Level 28 hari dan walk-forward ensemble tidak lagi ditarik turun hari terpotong.
+- Kosong sejak (stok Site 10037): `snapshot_time` dulu menebak format waktu submit dari baris pertama, sehingga unggahan stok dengan format lain (tanpa zona, mikrodetik, +00:00 vs +07:00) terbaca NaT dan terbuang; riwayat jadi pendek dan Kosong sejak bergeser ke unggahan terbaru. Sekarang dibaca per nilai (`parse_submitted`), `_submitted_at` dinormalkan ke ISO WIB saat dibaca dan ditulis (`_now` = WIB), dan stok dijumlah per SKU per unggahan sebelum menghitung rangkaian kosong (sama dengan stok terakhir).
 - Setelah Pulihkan dari arsip, status analisa langsung "ada data baru" (tidak menunggu hash latar).
 - Data Folder data setelah pemulihan: Oktober 7.744 baris / 6.885 pesanan, November 9.182 / 8.093, total 66.170 baris = arsip Data transaksi. Rumus prediksi dan safety stock tidak diubah.
 

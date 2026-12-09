@@ -194,8 +194,9 @@ def predict_sales_from_qty(forecast_qty: pd.DataFrame, price_4w: pd.DataFrame, *
 
 def snapshot_time(values: pd.Series) -> pd.Series:
     """Waktu submit snapshot (ISO dengan zona waktu) sebagai jam lokal WIB tanpa zona."""
-    parsed = pd.to_datetime(values, errors="coerce", utc=True)
-    return parsed.dt.tz_convert("Asia/Jakarta").dt.tz_localize(None)
+    from src.core.storage import parse_submitted
+
+    return parse_submitted(pd.Series(values))
 
 
 def stock_zero_duration(stock_snapshots: pd.DataFrame, *, sku_col: str = "sku", stock_col: str = "stock_dc_cikupa", today: date | None = None) -> pd.DataFrame:
@@ -206,8 +207,13 @@ def stock_zero_duration(stock_snapshots: pd.DataFrame, *, sku_col: str = "sku", 
         return pd.DataFrame(columns=[sku_col, "zero_since", "lama_kosong_hari", "kosong_sejak_awal"])
     work = stock_snapshots.copy()
     work["_submitted_at"] = snapshot_time(work["_submitted_at"])
-    work[stock_col] = pd.to_numeric(work[stock_col], errors="coerce").fillna(0.0)
-    work = work.dropna(subset=["_submitted_at"]).sort_values([sku_col, "_submitted_at"])
+    work[stock_col] = pd.to_numeric(work[stock_col], errors="coerce").fillna(0.0).clip(lower=0)
+    work = work.dropna(subset=["_submitted_at"])
+    work[sku_col] = work[sku_col].fillna("").astype(str).str.strip()
+    work = work.loc[work[sku_col].ne("")]
+    # Satu nilai per SKU per unggahan (dijumlah, sama dengan stok terakhir di tabel keputusan); baris ganda dalam satu
+    # unggahan tidak lagi memotong rangkaian kosong di tengah.
+    work = work.groupby([sku_col, "_submitted_at"], as_index=False)[stock_col].sum().sort_values([sku_col, "_submitted_at"])
     ref = pd.Timestamp(today or date.today()).normalize()
     rows: list[dict[str, object]] = []
     for sku, group in work.groupby(sku_col, sort=False):

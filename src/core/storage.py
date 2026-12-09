@@ -41,8 +41,51 @@ class SubmitResult:
     message: str
 
 
+WIB = "Asia/Jakarta"
+
+
 def _now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    """Waktu submit selalu WIB (+07:00), baik dari laptop maupun server Cloud (UTC), supaya urutan teks = urutan waktu."""
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo(WIB)).isoformat(timespec="seconds")
+
+
+def _one_submitted(value: object) -> pd.Timestamp:
+    try:
+        stamp = pd.Timestamp(str(value).strip())
+    except (TypeError, ValueError):
+        return pd.NaT
+    if pd.isna(stamp):
+        return pd.NaT
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize("UTC")  # nilai lama tanpa zona: dianggap UTC (perilaku lama)
+    return stamp.tz_convert(WIB).tz_localize(None)
+
+
+def parse_submitted(values: pd.Series) -> pd.Series:
+    """Waktu submit (format apa pun: ISO dengan/tanpa zona, mikrodetik, spasi) → Timestamp WIB tanpa zona.
+
+    Dibaca per nilai unik, bukan dengan format tebakan dari baris pertama: tebakan itu membuat snapshot berformat
+    lain terbaca NaT lalu terbuang, sehingga riwayat stok/replenishment terlihat lebih pendek dari yang diunggah."""
+    values = pd.Series(values)
+    if values.empty:
+        return pd.Series(pd.NaT, index=values.index, dtype="datetime64[ns]")
+    present = values.notna()
+    lookup = {item: _one_submitted(item) for item in pd.unique(values[present])}
+    out = values.map(lambda item: lookup.get(item, pd.NaT) if item is not None and not (isinstance(item, float) and pd.isna(item)) else pd.NaT)
+    return pd.to_datetime(out, errors="coerce")
+
+
+def normalize_submitted(frame: pd.DataFrame) -> pd.DataFrame:
+    """Samakan teks `_submitted_at` ke ISO WIB (+07:00), jadi max()/sort teks di seluruh aplikasi = urutan waktu."""
+    if frame is None or frame.empty or "_submitted_at" not in frame.columns:
+        return frame
+    parsed = parse_submitted(frame["_submitted_at"])
+    text = parsed.dt.strftime("%Y-%m-%dT%H:%M:%S+07:00")
+    out = frame.copy()
+    out["_submitted_at"] = text.where(parsed.notna(), frame["_submitted_at"].astype(object)).astype(object)
+    return out
 
 
 HEADER_SCAN_ROWS = 30
@@ -353,12 +396,12 @@ class LocalDataStore:
             primary = self._source_path(source_key, "parquet")
         if primary.exists() and primary.suffix == ".parquet":
             try:
-                return pd.read_parquet(primary)
+                return normalize_submitted(pd.read_parquet(primary))
             except Exception:
                 fallback = self._source_path(source_key, "pickle")
-                return pd.read_pickle(fallback) if fallback.exists() else pd.DataFrame()
+                return normalize_submitted(pd.read_pickle(fallback)) if fallback.exists() else pd.DataFrame()
         fallback = self._source_path(source_key, "pickle")
-        return pd.read_pickle(fallback) if fallback.exists() else pd.DataFrame()
+        return normalize_submitted(pd.read_pickle(fallback)) if fallback.exists() else pd.DataFrame()
 
     def submit_source(
         self,
