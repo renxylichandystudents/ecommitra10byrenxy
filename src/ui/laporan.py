@@ -53,10 +53,11 @@ SECTIONS = (
     "10. Performa toko",
     "11. Ranking kompetitor",
     "12. Transaksi, batal & retur",
-    "13. Analisa SWOT",
-    "14. Analisa fishbone",
-    "15. Rekomendasi",
-    "16. Panduan kerja",
+    "13. Ketepatan kirim",
+    "14. Analisa SWOT",
+    "15. Analisa fishbone",
+    "16. Rekomendasi",
+    "17. Panduan kerja",
 )
 LIVE, SAVED = "Buat laporan", "Laporan tersimpan"
 OLD = "Bagian ini belum ada pada laporan tersimpan versi lama. Buat laporan baru untuk periode yang sama agar terisi."
@@ -319,6 +320,30 @@ def _ranking_part(features, start: date, end: date) -> dict:
             "catatan": K.insights(summary, master, pick, dasar, available), "tabel": table.reset_index(drop=True)}
 
 
+def _kirim_part(source_raw, start: date, end: date) -> dict:
+    """Ketepatan kirim (Waktu Pengiriman Diatur vs Pesanan Harus Dikirimkan Sebelum) untuk rentang laporan, dipecah per bulan."""
+    from src.core import order_ops as O
+    from src.ui.instant import _orders
+
+    if source_raw is None or getattr(source_raw, "empty", True):
+        return {}
+    _lines, orders = _orders(source_raw)
+    if orders.empty or orders["ship_deadline"].notna().sum() == 0:
+        return {"_galat": "laporan pesanan belum memuat kolom Pesanan Harus Dikirimkan Sebelum / Waktu Pengiriman Diatur"}
+    orders = orders.loc[orders["day"].between(pd.Timestamp(start), pd.Timestamp(end))]
+    ship = O.shipping_summary(orders)
+    monthly = O.late_by_month(orders, start, end)
+    long = O.late_service_month(orders, start, end)
+    per_service = O.late_by(orders, "layanan")
+    if not per_service.empty:
+        per_service = pd.concat([pd.DataFrame([{"Layanan": "Total", "Pesanan dinilai": ship["dinilai"], "Terlambat": ship["terlambat"],
+                                                "% terlambat": ship["porsi"]}]), per_service], ignore_index=True)
+    return {"ada": bool(ship["dinilai"]), "dinilai": int(ship["dinilai"]), "terlambat": int(ship["terlambat"]), "porsi": ship["porsi"],
+            "median_jam": ship["median_jam"], "bulanan": monthly, "layanan": per_service, "detail": long,
+            "pivot_pct": O.late_pivot(long, monthly, "% terlambat"), "pivot_telat": O.late_pivot(long, monthly, "Terlambat"),
+            "pivot_dinilai": O.late_pivot(long, monthly, "Pesanan dinilai"), "per_hari": O.late_by(orders, "hari")}
+
+
 def _safe(name: str, fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -329,7 +354,7 @@ def _safe(name: str, fn, *args, **kwargs):
 # ---------------------------------------------------------------- menyusun snapshot
 
 def build_snapshot(table, *, orders, orders_all, frames, params, today, period, metric, service, exclude, window_start, window_end, stock,
-                   features, data, run_id: int, start: date, end: date, outcome=None, repo=None) -> dict:
+                   features, data, run_id: int, start: date, end: date, outcome=None, repo=None, source_raw=None) -> dict:
     """Semua angka/tabel laporan untuk rentang [start, end]."""
     span = (end - start).days + 1
     prev = R.previous_range(start, end)
@@ -432,6 +457,7 @@ def build_snapshot(table, *, orders, orders_all, frames, params, today, period, 
     margin = _safe("margin", margin_snapshot, features, table, data, orders_all, start, end) if features is not None else {}
     model = _safe("model", _model_part, outcome, repo, params)
     gudang = _safe("gudang", _gudang_part, features, table, orders_all) if features is not None else {}
+    kirim = _safe("kirim", _kirim_part, source_raw, start, end)
     ranking = _safe("ranking", _ranking_part, features, start, end) if features is not None else {}
 
     cancel_rate = float(facts["tingkat_batal"] * 100)
@@ -509,7 +535,7 @@ def build_snapshot(table, *, orders, orders_all, frames, params, today, period, 
         "tx": {"reasons": reasons.rename(columns={"reason": "Alasan batal", "orders": "Pesanan", "kategori": "Kategori"}),
                "per_cat": pd.DataFrame({"Kategori": list(per_cat.index), "Pesanan": [int(v) for v in per_cat.values]})},
         "campaigns": campaigns,
-        "margin": margin, "model": model, "gudang": gudang, "ranking": ranking,
+        "margin": margin, "model": model, "gudang": gudang, "ranking": ranking, "kirim": kirim,
         "fakta": {k: v for k, v in fact.items() if not isinstance(v, (pd.DataFrame,))},
         "swot": RA.swot(fact),
         "analisa": {"masalah": RA.problem_statement(fact), "tulang": RA.fishbone(fact)},
@@ -961,6 +987,90 @@ def _s_tx(s: dict) -> None:
         html_table(tx["reasons"][["Kategori", "Alasan batal", "Pesanan"]].head(15), kinds={"Pesanan": "count"}, widths={"Alasan batal": 360}, nowrap=("Kategori",))
 
 
+def _s_kirim(s: dict) -> None:
+    if "kirim" not in s:
+        st.info(OLD)
+        return
+    k = s.get("kirim") or {}
+    if k.get("_galat"):
+        st.info(f"Ketepatan kirim belum bisa dihitung: {k['_galat'].split(': ', 1)[-1]}.")
+        return
+    if not k.get("ada"):
+        st.write("Tidak ada pesanan tidak batal dengan batas kirim pada periode ini.")
+        return
+    monthly, per_service = k["bulanan"], k["layanan"]
+    full = monthly.loc[monthly["Pesanan dinilai"] > 0]
+    worst = full.sort_values("% terlambat", ascending=False).iloc[0] if not full.empty else None
+    best = full.sort_values("% terlambat").iloc[0] if not full.empty else None
+    cols = st.columns(4)
+    card(cols[0], "Pesanan dinilai", fmt_num(k["dinilai"]), hint="pesanan tidak batal yang punya batas kirim")
+    card(cols[1], "Terlambat kirim", fmt_num(k["terlambat"]), hint=f"<b style='color:{DOWN}'>{fmt_pct(k['porsi'], 1)}</b> dari pesanan dinilai")
+    card(cols[2], "Median keterlambatan", f"{fmt_num(round(k['median_jam']) if np.isfinite(k['median_jam']) else np.nan)} jam", hint="dari pesanan yang terlambat saja")
+    if worst is not None and len(full) > 1:
+        card(cols[3], "Bulan paling sering telat", fmt_pct(worst["% terlambat"], 1),
+             hint=f"{worst['Bulan']} · {fmt_num(worst['Terlambat'])} dari {fmt_num(worst['Pesanan dinilai'])}<br>terbaik {best['Bulan']} {fmt_pct(best['% terlambat'], 1)}")
+    elif worst is not None:
+        card(cols[3], "Bulan", worst["Bulan"], hint=f"{worst['Rentang']}")
+
+    _sub("Breakdown per bulan")
+    fig = go.Figure()
+    fig.add_bar(x=monthly["Bulan"], y=monthly["Tepat waktu"], name="Tepat waktu", marker_color="#93c5fd")
+    fig.add_bar(x=monthly["Bulan"], y=monthly["Terlambat"], name="Terlambat", marker_color=DOWN,
+                text=[f"{fmt_pct(p, 1)} telat" if n else "" for p, n in zip(monthly["% terlambat"], monthly["Pesanan dinilai"])], textposition="outside",
+                customdata=monthly["% terlambat"], hovertemplate="%{x}<br>Terlambat %{y} pesanan (%{customdata:.1f}%)<extra></extra>")
+    fig.update_layout(barmode="stack", title="Pesanan dinilai per bulan: tepat waktu vs terlambat (label = % terlambat)", yaxis_title="Pesanan",
+                      yaxis=dict(range=[0, float(monthly["Pesanan dinilai"].max() or 1) * 1.18]), uniformtext=dict(minsize=10, mode="hide"))
+    _plot(fig, f"rp-kirim-m-{id(s)}", 360)
+    view = monthly.drop(columns=["Kunci"]).assign(**{"Median telat (jam)": monthly["Median telat (jam)"].round()})
+    total = pd.DataFrame([{"Bulan": "Total", "Rentang": s["meta"]["label"], "Pesanan dinilai": k["dinilai"], "Terlambat": k["terlambat"],
+                           "Tepat waktu": k["dinilai"] - k["terlambat"], "% terlambat": k["porsi"], "Median telat (jam)": round(k["median_jam"]) if np.isfinite(k["median_jam"]) else np.nan}])
+    html_table(pd.concat([total, view], ignore_index=True)[view.columns], total_label="Total", nowrap=("Bulan",),
+               kinds={"Pesanan dinilai": "count", "Terlambat": "count", "Tepat waktu": "count", "% terlambat": "pct", "Median telat (jam)": "count"})
+
+    _sub("Per layanan pengiriman (seluruh periode)")
+    html_table(per_service, kinds={"Pesanan dinilai": "count", "Terlambat": "count", "% terlambat": "pct"}, total_label="Total", nowrap=("Layanan",))
+    days = k.get("per_hari")
+    if isinstance(days, pd.DataFrame) and not days.empty:
+        fig = go.Figure(go.Bar(x=days["Hari pesanan"], y=days["% terlambat"], marker_color=[DOWN if v > k["porsi"] else UP for v in days["% terlambat"]],
+                               text=[fmt_pct(v, 1) for v in days["% terlambat"]], textposition="outside"))
+        fig.update_layout(title=f"% telat kirim per hari pesanan (merah = di atas rata-rata {fmt_pct(k['porsi'], 1)})", showlegend=False,
+                          yaxis=dict(title="% terlambat", range=[0, float(days["% terlambat"].max()) * 1.3 or 1]))
+        _plot(fig, f"rp-kirim-d-{id(s)}", 300)
+
+    pivot = k.get("pivot_pct")
+    if isinstance(pivot, pd.DataFrame) and not pivot.empty and len(monthly) > 1:
+        _sub("% terlambat per layanan × bulan")
+        html_table(pivot, kinds={c: "pct" for c in pivot.columns if c != "Layanan"}, total_label="Total", nowrap=("Layanan",))
+        late = k.get("pivot_telat")
+        if isinstance(late, pd.DataFrame) and not late.empty:
+            with st.expander("Jumlah pesanan terlambat & dinilai per layanan × bulan"):
+                st.markdown("**Terlambat**")
+                html_table(late, kinds={c: "count" for c in late.columns if c != "Layanan"}, total_label="Total", nowrap=("Layanan",))
+                judged = k.get("pivot_dinilai")
+                if isinstance(judged, pd.DataFrame) and not judged.empty:
+                    st.markdown("**Pesanan dinilai**")
+                    html_table(judged, kinds={c: "count" for c in judged.columns if c != "Layanan"}, total_label="Total", nowrap=("Layanan",))
+        st.caption("Sel kosong = layanan itu tidak punya pesanan dinilai pada bulan tersebut.")
+
+    notes = []
+    if len(full) > 1:
+        first, last = full.iloc[0], full.iloc[-1]
+        diff = float(last["% terlambat"] - first["% terlambat"])
+        notes.append(f"{last['Bulan']} {fmt_pct(last['% terlambat'], 1)} vs {first['Bulan']} {fmt_pct(first['% terlambat'], 1)}: "
+                     f"<b style='color:{DOWN if diff > 0 else UP}'>{'naik' if diff > 0 else 'turun'} {fmt_num(abs(diff), 1)} poin</b>.")
+    main = per_service.loc[(per_service["Layanan"] != "Total") & (per_service["Pesanan dinilai"] >= 20)] if not per_service.empty else per_service
+    if not main.empty:
+        w = main.sort_values("% terlambat", ascending=False).iloc[0]
+        notes.append(f"Layanan paling sering telat (≥ 20 pesanan): <b>{html.escape(str(w['Layanan']))}</b> {fmt_pct(w['% terlambat'], 1)} "
+                     f"({fmt_num(w['Terlambat'])} dari {fmt_num(w['Pesanan dinilai'])}).")
+    if notes:
+        st.markdown("\n".join(f"- {n}" for n in notes), unsafe_allow_html=True)
+    explain([("Dinilai", "pesanan tidak batal yang punya Waktu Pengiriman Diatur dan Pesanan Harus Dikirimkan Sebelum"),
+             ("Terlambat", "Waktu Pengiriman Diatur melewati Pesanan Harus Dikirimkan Sebelum"),
+             ("Bulan", "bulan tanggal pesanan dibuat; bulan pertama/terakhir mengikuti rentang kalender laporan (kolom Rentang)"),
+             ("Total", "dihitung dari semua pesanan sekaligus, bukan rata-rata persen per bulan")])
+
+
 def _s_swot(s: dict) -> None:
     meta = s["meta"]
     st.markdown(swot_html(s.get("swot") or {}, subtitle=f"{meta['label']} · dari angka laporan ini"), unsafe_allow_html=True)
@@ -1007,11 +1117,12 @@ def _s_guide(s: dict) -> None:
 
 
 RENDER = dict(zip(SECTIONS, (_s_summary, _s_trend, _s_products, _s_margin, _s_stock, _s_model, _s_gudang, _s_ads, _s_campaigns, _s_perf, _s_ranking,
-                             _s_tx, _s_swot, _s_fishbone, _s_recs, _s_guide)))
+                             _s_tx, _s_kirim, _s_swot, _s_fishbone, _s_recs, _s_guide)))
 
 
 def _excel_sheets(s: dict) -> dict[str, pd.DataFrame]:
     m, model, g, r = s.get("margin") or {}, s.get("model") or {}, s.get("gudang") or {}, s.get("ranking") or {}
+    kirim = s.get("kirim") or {}
     swot = s.get("swot") or {}
     tulang = (s.get("analisa") or {}).get("tulang") or {}
     sheets = {"Jembatan sales": s.get("bridge"), "Harian": s["daily"], "Bulanan": s["monthly"], "Produk terlaris": s["top"],
@@ -1020,6 +1131,8 @@ def _excel_sheets(s: dict) -> dict[str, pd.DataFrame]:
               "Model perbandingan": model.get("models"), "Uji kesesuaian": model.get("checks"), "Galat per lipatan": model.get("folds"),
               "Gudang perlu tindakan": g.get("tabel"), "Iklan per produk": s["ads"]["per_sku"], "Campaign": s["campaigns"], "Performa harian": s["perf_daily"],
               "Ranking kompetitor": r.get("tabel"), "Alasan batal": s["tx"]["reasons"],
+              "Telat kirim per bulan": kirim.get("bulanan"), "Telat kirim per layanan": kirim.get("layanan"),
+              "Telat kirim layanan×bulan": kirim.get("detail"),
               "SWOT": pd.DataFrame([{"Kuadran": k, "Butir": t} for k, items in swot.items() for t in items]),
               "Fishbone": pd.DataFrame([{"Tulang": b, "Penyebab": i["text"], "Tingkat": i["level"]} for b, items in tulang.items() for i in items]),
               "Rekomendasi": s["recs"]}
@@ -1054,7 +1167,7 @@ def render(s: dict, *, key: str) -> None:
 
 def show_report(table: pd.DataFrame, *, orders: pd.DataFrame, orders_all: pd.DataFrame, frames, params: dict, today: date, period: str, metric: str,
                 service: int, exclude: bool, window_start: date, window_end: date, stock: pd.DataFrame | None = None, features=None, data=None,
-                run_id: int = 0, username: str = "", can_edit: bool = False, outcome=None, repo=None) -> None:
+                run_id: int = 0, username: str = "", can_edit: bool = False, outcome=None, repo=None, source_raw=None) -> None:
     st.subheader("Laporan penjualan e-commerce Mitra10 × Shopee")
     store = R.ReportStore(features) if features is not None else None
     saved = store.all() if store is not None else []
@@ -1087,13 +1200,14 @@ def show_report(table: pd.DataFrame, *, orders: pd.DataFrame, orders_all: pd.Dat
                     f"& rekomendasi memakai analisa aktif{f' #{run_id}' if run_id else ''} dan data terbaru. Data transaksi tersedia {fmt_date(lo, short=True)} – "
                     f"{fmt_date(hi, short=True)}.</div>", unsafe_allow_html=True)
     versions = tuple(st.session_state.get(k, 0) for k in ("_feature-version", "_harga-beli-version", "_margin-version"))
-    cache_key = (run_id, start, end, bool(exclude), len(orders_all), str(hi), versions, 2)
+    raw_n = len(source_raw) if isinstance(source_raw, pd.DataFrame) else 0
+    cache_key = (run_id, start, end, bool(exclude), len(orders_all), str(hi), versions, raw_n, 3)
     cached = st.session_state.get("report-live")
     if not (isinstance(cached, tuple) and cached[0] == cache_key):
         with st.spinner(f"Menyusun laporan {range_label(start, end)}..."):
             snapshot = build_snapshot(table, orders=orders, orders_all=orders_all, frames=frames, params=params, today=today, period=period, metric=metric,
                                       service=service, exclude=exclude, window_start=window_start, window_end=window_end, stock=stock, features=features,
-                                      data=data, run_id=run_id, start=start, end=end, outcome=outcome, repo=repo)
+                                      data=data, run_id=run_id, start=start, end=end, outcome=outcome, repo=repo, source_raw=source_raw)
         st.session_state["report-live"] = (cache_key, snapshot)
     else:
         snapshot = cached[1]

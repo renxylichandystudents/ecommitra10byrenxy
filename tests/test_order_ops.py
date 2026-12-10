@@ -44,5 +44,27 @@ class OrderOpsTest(unittest.TestCase):
         self.assertEqual(int(O.late_by(self.orders, "layanan").set_index("Layanan").loc["Instant", "Terlambat"]), 1)
 
 
+    def test_late_by_month_sums_to_total(self):
+        lo, hi = self.orders["day"].min().date(), self.orders["day"].max().date()
+        monthly = O.late_by_month(self.orders, lo, hi)
+        ship = O.shipping_summary(self.orders)
+        self.assertEqual(int(monthly["Pesanan dinilai"].sum()), ship["dinilai"])
+        self.assertEqual(int(monthly["Terlambat"].sum()), ship["terlambat"])
+
+    def test_late_by_month_splits_calendar_months(self):
+        orders = self.orders.copy()
+        shift = pd.Timedelta(days=31)
+        moved = orders["order_id"] == orders["order_id"].iloc[0]
+        for col in ("day", "order_time", "ship_time", "ship_deadline"):
+            orders.loc[moved, col] = orders.loc[moved, col] + shift
+        lo, hi = orders["day"].min().date(), orders["day"].max().date()
+        monthly = O.late_by_month(orders, lo, hi)
+        self.assertEqual(list(monthly["Kunci"]), [str(p) for p in pd.period_range(lo, hi, freq="M")])
+        self.assertEqual(int(monthly["Pesanan dinilai"].sum()), O.shipping_summary(orders)["dinilai"])
+        long = O.late_service_month(orders, lo, hi)
+        pivot = O.late_pivot(long, monthly, "Terlambat").set_index("Layanan")
+        self.assertEqual(int(pivot.loc["Total", "Total periode"]), int(monthly["Terlambat"].sum()))
+
+
 if __name__ == "__main__":
     unittest.main()
