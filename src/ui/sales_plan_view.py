@@ -44,12 +44,14 @@ def show_sales_plan(table: pd.DataFrame, orders: pd.DataFrame | None) -> None:
         key="sales-plan-filter",
     )
     view = plan if picked == "Semua" else plan.loc[plan["Tindakan"].eq(picked)]
-    shown = view.drop(columns=["item_key", "urutan"])
+    shown = view[["Tindakan", "Pola", "Status stok", "Produk", "Prediksi bulan", "Alasan", "SKU", "Prediksi sales", "Tuas"]]
     show_table(
         shown,
         kinds={"Prediksi bulan": "count", "Prediksi sales": "money"},
         max_height=640,
         column_config={
+            "Tindakan": st.column_config.TextColumn(width="medium"),
+            "Pola": st.column_config.TextColumn(width="small"),
             "Produk": st.column_config.TextColumn(width="medium"),
             "Alasan": st.column_config.TextColumn(width="large"),
         },
