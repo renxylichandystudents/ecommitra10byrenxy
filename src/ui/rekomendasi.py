@@ -1,4 +1,4 @@
-"""Tab Rekomendasi: Nama & deskripsi, Iklan, Flash sale toko, Exposure media sosial.
+"""Tab Rekomendasi: Rencana sales, Nama & deskripsi, Iklan, Flash sale toko, Exposure media sosial.
 
 Semua sub-tab membaca tabel keputusan yang sama dengan Ringkasan/Prediksi.
 """
@@ -458,6 +458,7 @@ def _name_detail(item: pd.Series, history: pd.DataFrame | None = None) -> None:
 
 
 SUB_TABS = (
+    ("rencana-sales", "Rencana sales"),
     ("nama-deskripsi", "Nama & deskripsi"),
     ("iklan", "Iklan"),
     ("flash-sale", "Flash sale toko"),
@@ -498,7 +499,11 @@ def show_recommendations(
     picked = current
     window_start = window_start or today
     try:
-        if picked == "nama-deskripsi":
+        if picked == "rencana-sales":
+            from src.ui.sales_plan_view import show_sales_plan
+
+            show_sales_plan(table, orders)
+        elif picked == "nama-deskripsi":
             _names_tab(table, frames, params, features)
         elif picked == "iklan":
             # Ads OS: jangan tarik rekomendasi_plus (Flash/Exposure/Ranking) — hanya jalur iklan.

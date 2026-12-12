@@ -1,5 +1,12 @@
 # Status terbaru aplikasi
 
+Diperbarui: 12 Desember 2026 (Rencana sales: satu tindakan per SKU, evaluasi analisa malam ini).
+
+- Rekomendasi membuka **Rencana sales** lebih dulu. Tiap SKU dapat satu tindakan dari prediksi, stok, pola permintaan, dan iklan yang sudah tersimpan: restock dan tahan iklan, perbaiki nama, jangan menaikkan stok karena borongan, siapkan stok sebelum tanggal kembar, flash sale atau exposure, atau naikkan/turunkan iklan. Menu iklan, nama, flash sale, dan exposure tetap ada.
+- Pola dihitung dari pesanan analisa: borongan bila satu pesanan minimal 3 unit dan minimal 30% qty SKU; lonjakan kampanye bila minimal 25% qty jatuh di tanggal kembar (1.1 … 12.12). Borongan mengalahkan tanggal kembar.
+- Evaluasi analisa #50 (12 Desember 2026, 21:22, data s.d. 12 Desember, horizon bulan, model produksi Exponential Smoothing): WAPE 61,1% vs MA28 64,5% (skill +5,3%), MAPE agregat 11,5%, bias luar sampel −10,5%, Top 50 tepat 33,6, tingkat layanan simulasi 90,5% dari target 93,4% (kelas A 87,4% dari 99%). Dari 827 SKU: 439 jarang, 162 lumpy, 150 borongan, 70 lonjakan kampanye, 6 tidak menentu, tidak ada yang halus. Qty 12.12 sekitar 2,7× hari lain di bulan yang sama.
+- Rumus prediksi dan safety stock tidak diubah.
+
 Diperbarui: 9 Desember 2026 malam (Audit jalur analisa setelah pemulihan Oktober/November).
 
 - Jalankan analisa tidak lagi melatih model dengan hari ini yang belum selesai (mis. transaksi s.d. 14:03). Jendela prediksi mulai hari ini, jadi data latih dipotong s.d. kemarin, sama dengan jalur prediksi tanggal lampau (`_forecast_stock_as_of`). Level 28 hari dan walk-forward ensemble tidak lagi ditarik turun hari terpotong.
